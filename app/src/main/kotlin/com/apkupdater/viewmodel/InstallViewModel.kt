@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.ManagedActivityResultLauncher
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.ui.platform.UriHandler
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -32,9 +33,11 @@ import com.apkupdater.util.randomUUID
 import com.apkupdater.util.InstallLog
 import com.apkupdater.util.SessionInstaller
 import com.apkupdater.util.UpdatesNotification
+import com.apkupdater.util.canUninstallPackage
 import com.apkupdater.util.installErrorResId
 import com.apkupdater.util.SnackBar
 import com.apkupdater.util.Stringer
+import com.apkupdater.util.uninstallApp
 import com.aurora.gplayapi.PlayException
 import com.aurora.gplayapi.model.AppFile
 import java.security.MessageDigest
@@ -456,7 +459,7 @@ abstract class InstallViewModel(
                     ))
                     finishInstall(id)
                 } else {
-                    reportFailure(name, error, id)
+                    reportFailure(name, error, id, packageName)
                     cancelInstall(id)
                 }
             }
@@ -467,7 +470,7 @@ abstract class InstallViewModel(
         }
     }.getOrElse {
         Log.e("InstallViewModel", "Error in downloadAndRootInstall.", it)
-        snackInstallFailure(name, it, id)
+        snackInstallFailure(name, it, id, packageName)
         cancelInstall(id)
     }
 
@@ -523,7 +526,7 @@ abstract class InstallViewModel(
             ))
             finishInstall(id)
         } else {
-            reportFailure(name, error, id)
+            reportFailure(name, error, id, packageName)
             installLog.emitProgress(AppInstallProgress(id, 0L))
             cancelInstall(id)
         }
@@ -533,7 +536,7 @@ abstract class InstallViewModel(
         // Was: silent for every network error, and a raw install-error lookup otherwise, which
         // is how a plain Cancel produced "unexpected error". The shared helper knows a cancel
         // from a failure, and a download that died on the network deserves saying so too.
-        snackInstallFailure(name, it, id)
+        snackInstallFailure(name, it, id, packageName)
         installLog.emitProgress(AppInstallProgress(id, 0L))
         cancelInstall(id)
     }
@@ -610,7 +613,7 @@ abstract class InstallViewModel(
         // complete silence: the card simply reverted to "Update". Reported as "downloads, then
         // stops with no message at all". Only a deliberate user cancel stays quiet now; even a
         // network drop mid-download gets explained.
-        snackInstallFailure(name, it, id)
+        snackInstallFailure(name, it, id, packageName)
         installLog.emitProgress(AppInstallProgress(id, 0L))
         cancelInstall(id)
     }
@@ -645,7 +648,12 @@ abstract class InstallViewModel(
      * SharedFlow with no replay, so with nobody collecting it simply evaporates. That is why a
      * backgrounded batch update used to report nothing at all for the ones that failed.
      */
-    protected fun reportFailure(name: String, reason: String, id: Int?) {
+    protected fun reportFailure(
+        name: String,
+        reason: String,
+        id: Int?,
+        packageName: String? = null
+    ) {
         AppJournal.add("Install", "Failed: $name: $reason")
         // Only skip the in-app message when the notification ACTUALLY went out. It is dropped
         // without a word when notifications are not permitted, and returning regardless left a
@@ -657,9 +665,7 @@ abstract class InstallViewModel(
         if (!AppVisibility.foreground && name.isNotBlank() &&
             notification.showInstallFailureNotification(name, reason, id ?: 0)
         ) return
-        val msg = stringer.get(R.string.install_failure, name).trim() +
-            if (reason.isNotBlank()) "\n" + reason else ""
-        snackBar.snackBar(viewModelScope, TextSnack(msg, type = SnackType.ERROR))
+        snackBar.snackBar(viewModelScope, buildFailureSnack(name, reason, packageName))
     }
 
     /**
@@ -667,7 +673,12 @@ abstract class InstallViewModel(
      * silence was the single most confusing thing users hit ("it downloads, then nothing
      * happens"). Only a cancel the user asked for stays quiet.
      */
-    protected fun snackInstallFailure(name: String, error: Throwable? = null, id: Int? = null) {
+    protected fun snackInstallFailure(
+        name: String,
+        error: Throwable? = null,
+        id: Int? = null,
+        packageName: String? = null
+    ) {
         // Ask the downloader outright rather than reading tea leaves in the exception text.
         // Cancelling a download surfaces as any of several socket exceptions, and the ones
         // whose message doesn't happen to say "canceled" were slipping through as a bogus
@@ -683,7 +694,7 @@ abstract class InstallViewModel(
             isNetworkError(error) || isDownloadError(error) -> stringer.get(R.string.download_failed)
             else -> stringer.get(installErrorResId(error.message))
         }
-        reportFailure(name, reason, id)
+        reportFailure(name, reason, id, packageName)
     }
 
     private fun sendInstallSnack(updates: List<AppUpdate>, log: AppInstallStatus) {
@@ -693,7 +704,8 @@ abstract class InstallViewModel(
         // produced two toasts — "<app> installed." from Updates and a bare "installed." from
         // Search, whose list is empty. Failures raised by the install paths themselves go
         // through snackInstallFailure and are unaffected by this.
-        val name = updates.find { log.id == it.id }?.name ?: return
+        val update = updates.find { log.id == it.id } ?: return
+        val name = update.name
         // Only when the user is actually looking. This collector lives in viewModelScope, so
         // once the Activity is destroyed it is cancelled and never runs at all — which is
         // exactly when a message matters most. InstallReceiver owns both notifications for
@@ -707,9 +719,45 @@ abstract class InstallViewModel(
                 type = SnackType.SUCCESS
             ))
         } else {
-            val base = stringer.get(R.string.install_failure, name).trim()
-            val text = if (!log.reason.isNullOrBlank()) "$base\n${log.reason}" else base
-            snackBar.snackBar(viewModelScope, TextSnack(text, type = SnackType.ERROR))
+            snackBar.snackBar(
+                viewModelScope,
+                buildFailureSnack(
+                    name = name,
+                    reason = log.reason.orEmpty(),
+                    packageName = update.packageName,
+                    isSignatureConflict = log.isSignatureConflict
+                )
+            )
+        }
+    }
+
+    /**
+     * Builds the error snackbar for a failed install. When the failure is a signature mismatch
+     * and the conflicting package can be removed via Android's uninstall dialog, attaches an
+     * inline "Uninstall" action and gives the snackbar Long duration so the user can act right
+     * from the Updates screen and then tap Update again.
+     */
+    private fun buildFailureSnack(
+        name: String,
+        reason: String,
+        packageName: String?,
+        isSignatureConflict: Boolean = false
+    ): TextSnack {
+        val base = stringer.get(R.string.install_failure, name).trim()
+        val text = if (reason.isNotBlank()) "$base\n$reason" else base
+        val signatureError = isSignatureConflict ||
+            reason == stringer.get(R.string.install_error_signature)
+        val targetPkg = packageName?.takeIf { signatureError && context.canUninstallPackage(it) }
+        return if (targetPkg != null) {
+            TextSnack(
+                message = text,
+                actionLabel = stringer.get(R.string.uninstall_cd),
+                duration = SnackbarDuration.Long,
+                type = SnackType.ERROR,
+                onAction = { context.uninstallApp(targetPkg) }
+            )
+        } else {
+            TextSnack(text, type = SnackType.ERROR)
         }
     }
 

@@ -100,6 +100,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import com.apkupdater.util.isAndroidTv
 import com.apkupdater.util.launchIntentFor
+import com.apkupdater.util.openAppInfo
+import com.apkupdater.util.uninstallApp
 import com.apkupdater.data.ui.AppUpdate
 import com.apkupdater.data.ui.PlaySource
 import com.apkupdater.data.ui.RuStoreSource
@@ -848,6 +850,8 @@ fun ColumnScope.UpdatesScreenSuccess(
 						onSourceClick = if (update.sourceUrl.isNotEmpty()) {{ handler.openUri(update.sourceUrl) }} else null,
 						onDownload = { viewModel.downloadToFolder(it) },
 						onCancel = { viewModel.userCancelInstall(it) },
+						onOpenAppInfo = { context.openAppInfo(update.packageName) },
+						onUninstall = { context.uninstallApp(update.packageName) },
 						firstItemFocus = if (isTv && update.id == firstId) firstItemFocus else null,
 						skipped = isSkipped
 					)

@@ -24,8 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
@@ -38,6 +41,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,6 +90,8 @@ import com.apkupdater.util.getAppName
 import kotlinx.coroutines.delay
 import com.apkupdater.util.installerLabel
 import com.apkupdater.util.isAndroidTv
+import com.apkupdater.util.isPackageUninstallable
+import com.apkupdater.util.packageApplicationFlags
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -742,6 +749,8 @@ fun TvUpdateItem(
 	onDownload: (AppUpdate) -> Unit = {},
 	onCancel: (Int) -> Unit = {},
 	onUnwatch: (() -> Unit)? = null,
+	onOpenAppInfo: (() -> Unit)? = null,
+	onUninstall: (() -> Unit)? = null,
 	// Set on the FIRST card only, so the screen can put D-pad focus there instead of leaving
 	// it on the bottom navigation bar — see UpdatesScreenSuccess.
 	firstItemFocus: FocusRequester? = null,
@@ -759,16 +768,31 @@ fun TvUpdateItem(
 		// Route D-pad RIGHT from the source chip to this card's action buttons instead of
 		// letting geometric/grid focus search leak to the next column or the bottom nav bar.
 		val actionFocus = remember { FocusRequester() }
-		val unwatchFocus = remember { FocusRequester() }
-		val headerTrailing: (@Composable RowScope.() -> Unit)? = if (onUnwatch != null) {
-			{
-				TvUnwatchButton(
-					onClick = onUnwatch,
-					enabled = !app.isInstalling,
-					modifier = Modifier.align(Alignment.Top).focusRequester(unwatchFocus)
-				)
+		val trailingFocus = remember { FocusRequester() }
+		val headerTrailing: (@Composable RowScope.() -> Unit)? = when {
+			onUnwatch != null -> {
+				{
+					TvUnwatchButton(
+						onClick = onUnwatch,
+						enabled = !app.isInstalling,
+						modifier = Modifier.align(Alignment.Top).focusRequester(trailingFocus)
+					)
+				}
 			}
-		} else null
+			onOpenAppInfo != null || onUninstall != null -> {
+				{
+					TvCardMoreButton(
+						packageName = app.packageName,
+						onOpenAppInfo = onOpenAppInfo,
+						onUninstall = onUninstall,
+						enabled = !app.isInstalling,
+						modifier = Modifier.align(Alignment.Top),
+						focusRequester = trailingFocus
+					)
+				}
+			}
+			else -> null
+		}
 		// A compact card opens on a tap anywhere that is not a button, and shows exactly what
 		// the full layout shows — which is the point: compact hides the changelog, and the
 		// changelog is often the reason to update at all.
@@ -798,7 +822,7 @@ fun TvUpdateItem(
 				updateDate = app.updateDate,
 				releaseType = app.releaseType,
 				installedFrom = app.installedFrom,
-				chipRightFocus = if (onUnwatch != null && !app.isInstalling) unwatchFocus else actionFocus,
+				chipRightFocus = if (headerTrailing != null && !app.isInstalling) trailingFocus else actionFocus,
 				trailing = headerTrailing
 			)
 		}
@@ -968,6 +992,93 @@ fun TvUnwatchButton(
 			)
 		) {
 			Icon(Icons.Outlined.NotificationsOff, contentDescription = label)
+		}
+	}
+}
+
+/**
+ * Overflow menu (⋮) in the top-right corner of an installed app's update card (build 204):
+ * opens Android's App info screen or Android's native uninstall confirmation dialog without
+ * crowding the bottom action row. Queries PackageManager only when tapped so scrolling stays free.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TvCardMoreButton(
+	packageName: String,
+	onOpenAppInfo: (() -> Unit)?,
+	onUninstall: (() -> Unit)?,
+	modifier: Modifier = Modifier,
+	enabled: Boolean = true,
+	focusRequester: FocusRequester? = null
+) {
+	val context = LocalContext.current
+	val inPreview = LocalInspectionMode.current
+	var open by remember { mutableStateOf(false) }
+	var canUninstall by remember(packageName) { mutableStateOf(true) }
+	val interaction = remember { MutableInteractionSource() }
+	val rawFocused by interaction.collectIsFocusedAsState()
+	val focused = rawFocused || LocalPreviewFocusTarget.current == "more"
+	val label = stringResource(R.string.more_options_cd)
+	Box(modifier) {
+		TooltipBox(
+			positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+			tooltip = { PlainTooltip { Text(label) } },
+			state = rememberTooltipState()
+		) {
+			IconButton(
+				onClick = {
+					val flags = if (inPreview) 0 else context.packageApplicationFlags(packageName)
+					if (flags != null) {
+						canUninstall = inPreview || isPackageUninstallable(packageName, context.packageName, flags)
+						open = true
+					}
+				},
+				enabled = enabled,
+				modifier = if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier,
+				interactionSource = interaction,
+				colors = IconButtonDefaults.iconButtonColors(
+					containerColor = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
+					contentColor = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+				)
+			) {
+				Icon(Icons.Filled.MoreVert, contentDescription = label)
+			}
+		}
+		DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+			if (onOpenAppInfo != null) {
+				DropdownMenuItem(
+					text = { Text(stringResource(R.string.app_info_cd)) },
+					leadingIcon = {
+						Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp))
+					},
+					onClick = {
+						open = false
+						onOpenAppInfo()
+					}
+				)
+			}
+			if (onUninstall != null && canUninstall) {
+				DropdownMenuItem(
+					text = {
+						Text(
+							stringResource(R.string.uninstall_cd),
+							color = MaterialTheme.colorScheme.error
+						)
+					},
+					leadingIcon = {
+						Icon(
+							Icons.Outlined.Delete,
+							contentDescription = null,
+							modifier = Modifier.size(20.dp),
+							tint = MaterialTheme.colorScheme.error
+						)
+					},
+					onClick = {
+						open = false
+						onUninstall()
+					}
+				)
+			}
 		}
 	}
 }

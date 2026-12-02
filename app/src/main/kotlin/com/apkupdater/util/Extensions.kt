@@ -2,6 +2,7 @@ package com.apkupdater.util
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -334,3 +335,45 @@ fun Context.openAppInfo(packageName: String) = runCatching {
 		).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 	)
 }.onFailure { Log.w("Extensions", "No App info screen for $packageName", it) }
+
+/**
+ * Pure check for whether [packageName] can safely be offered an Uninstall action.
+ * Excludes self, missing packages ([flags] == null), and non-updated system ROM packages
+ * (which Android's uninstall dialog cannot remove; updated system apps can still uninstall
+ * their updates back to factory).
+ */
+internal fun isPackageUninstallable(
+	packageName: String,
+	ownPackageName: String,
+	flags: Int?
+): Boolean {
+	if (packageName.isBlank() || packageName == ownPackageName || flags == null) return false
+	val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
+	val isUpdatedSystem = (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+	return !isSystem || isUpdatedSystem
+}
+
+/** ApplicationInfo flags for [packageName], or null if the package is not installed. */
+fun Context.packageApplicationFlags(packageName: String): Int? = runCatching {
+	packageManager.getApplicationInfo(packageName, 0).flags
+}.getOrNull()
+
+/** Whether [packageName] is currently installed and can be sent to Android's uninstall dialog. */
+fun Context.canUninstallPackage(packageName: String): Boolean =
+	isPackageUninstallable(packageName, this.packageName, packageApplicationFlags(packageName))
+
+/**
+ * Opens Android's native uninstall confirmation dialog for [packageName] (ACTION_DELETE).
+ * Always asks the user through the system UI — never silently removes app data.
+ */
+fun Context.uninstallApp(packageName: String): Boolean = runCatching {
+	startActivity(
+		Intent(
+			Intent.ACTION_DELETE,
+			Uri.fromParts("package", packageName, null)
+		).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+	)
+	true
+}.onFailure {
+	Log.w("Extensions", "Could not launch uninstall dialog for $packageName", it)
+}.getOrDefault(false)

@@ -335,4 +335,6 @@
     <string name="repos_sort_name">Repository name (A–Z)</string>
     <string name="repos_sort_owner">Owner / repository (A–Z)</string>
     <string name="repos_sort_added">Order added</string>
+    <string name="app_info_cd">App info</string>
+    <string name="uninstall_cd">Uninstall</string>
 </resources>

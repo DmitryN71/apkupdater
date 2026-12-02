@@ -334,4 +334,6 @@
     <string name="repos_sort_name">По имени репозитория (A–Z)</string>
     <string name="repos_sort_owner">По автору и имени (A–Z)</string>
     <string name="repos_sort_added">По порядку добавления</string>
+    <string name="app_info_cd">О приложении</string>
+    <string name="uninstall_cd">Удалить</string>
 </resources>

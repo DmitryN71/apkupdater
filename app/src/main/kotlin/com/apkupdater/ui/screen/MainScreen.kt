@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +51,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.SwipeToDismissBox
@@ -57,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.apkupdater.R
@@ -337,6 +340,21 @@ fun AppSnackbarHost(hostState: SnackbarHostState) = SnackbarHost(hostState) { da
 		) {
 			// Spelled out with its type rather than written inline, so the composable lambda
 			// cannot be inferred as a plain one.
+			val actionContent: (@Composable () -> Unit)? =
+				data.visuals.actionLabel?.let { label ->
+					{
+						TextButton(
+							onClick = { data.performAction() },
+							colors = ButtonDefaults.textButtonColors(
+								containerColor = contentColor.copy(alpha = 0.16f),
+								contentColor = contentColor
+							),
+							contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+						) {
+							Text(label, fontWeight = FontWeight.Bold)
+						}
+					}
+				}
 			val dismissAction: (@Composable () -> Unit)? =
 				if (data.visuals.withDismissAction) {
 					{
@@ -355,7 +373,10 @@ fun AppSnackbarHost(hostState: SnackbarHostState) = SnackbarHost(hostState) { da
 				shape = RoundedCornerShape(16.dp),
 				containerColor = containerColor,
 				contentColor = contentColor,
+				actionContentColor = contentColor,
 				dismissActionContentColor = contentColor,
+				action = actionContent,
+				actionOnNewLine = actionContent != null,
 				dismissAction = dismissAction
 			) {
 				Row(verticalAlignment = Alignment.CenterVertically) {
@@ -375,8 +396,11 @@ fun AppSnackbarHost(hostState: SnackbarHostState) = SnackbarHost(hostState) { da
 @Composable
 fun handleSnackBar(): SnackbarHostState {
 	val snackBarHostState = remember { SnackbarHostState() }
-	koinInject<SnackBar>().flow().CollectAsEffect(Dispatchers.IO) {
-		snackBarHostState.showSnackbar(it)
+	koinInject<SnackBar>().flow().CollectAsEffect(Dispatchers.Main.immediate) { visuals ->
+		val result = snackBarHostState.showSnackbar(visuals)
+		if (result == SnackbarResult.ActionPerformed) {
+			(visuals as? TextSnack)?.onAction?.invoke()
+		}
 	}
 	return snackBarHostState
 }
