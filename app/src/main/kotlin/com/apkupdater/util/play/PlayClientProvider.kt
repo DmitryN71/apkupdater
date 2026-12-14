@@ -11,22 +11,20 @@ import com.aurora.gplayapi.device.DeviceRegistry
 import com.aurora.gplayapi.engine.OkHttpEngine
 import com.aurora.gplayapi.session.DefaultPlaySessions
 import com.aurora.gplayapi.web.WebPlayClient
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class PlayClientProvider(
-    private val context: Context,
-    baseClient: OkHttpClient
+    private val context: Context
 ) {
-    private val okHttpClient: OkHttpClient = baseClient.newBuilder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val connectionPool = ConnectionPool(5, 30, TimeUnit.SECONDS)
+
+    // Dedicated client: never inherit the app's shared OkHttpClient, which attaches both a disk
+    // HTTP cache (caching GET /fdfe/delivery and /fdfe/details across session resets) and a
+    // network interceptor that overwrites gplayapi's Dalvik/browser User-Agent header.
+    internal val okHttpClient: OkHttpClient = buildPlayOkHttpClient(connectionPool)
 
     private val engine = OkHttpEngine(okHttpClient)
 
@@ -56,6 +54,7 @@ class PlayClientProvider(
 
     fun resetSession() {
         sessions.invalidateAnonymous()
+        connectionPool.evictAll()
     }
 
     private fun buildDeviceProfile(): DeviceProfile {
@@ -79,3 +78,16 @@ class PlayClientProvider(
             hardware.contains("hi3")
     }
 }
+
+internal fun buildPlayOkHttpClient(
+    connectionPool: ConnectionPool = ConnectionPool(5, 30, TimeUnit.SECONDS)
+): OkHttpClient = OkHttpClient.Builder()
+    .connectionPool(connectionPool)
+    .connectTimeout(25, TimeUnit.SECONDS)
+    .readTimeout(25, TimeUnit.SECONDS)
+    .writeTimeout(25, TimeUnit.SECONDS)
+    .callTimeout(45, TimeUnit.SECONDS)
+    .retryOnConnectionFailure(true)
+    .followRedirects(true)
+    .followSslRedirects(true)
+    .build()

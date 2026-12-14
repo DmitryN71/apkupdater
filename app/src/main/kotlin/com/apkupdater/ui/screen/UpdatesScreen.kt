@@ -1,6 +1,12 @@
 package com.apkupdater.ui.screen
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import com.apkupdater.ui.component.TvFocus
 import com.apkupdater.ui.component.tvFocusFrame
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -42,7 +48,10 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -696,39 +705,95 @@ fun BigCheckButton(
 	contentDescription: String,
 	onCheck: () -> Unit,
 	pullProgress: Float = 0f,
+	pullReady: Boolean = pullProgress >= 1f,
 	modifier: Modifier = Modifier
 ) {
 	val focus = remember { FocusRequester() }
 	RequestInitialTvFocus(focus)
 	val interaction = remember { MutableInteractionSource() }
 	val focused by interaction.collectIsFocusedAsState()
-	val scale = 1f + pullProgress.coerceIn(0f, 1.3f) * 0.12f
-	Surface(
-		onClick = onCheck,
-		modifier = modifier
-			.size(96.dp)
-			.graphicsLayer {
-				scaleX = scale
-				scaleY = scale
-			}
-			.focusRequester(focus),
-		shape = CircleShape,
-		color = MaterialTheme.colorScheme.primaryContainer,
-		contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-		// Thicker than the usual frame: it goes round a 96 dp circle, alone on the screen.
-		border = if (focused) BorderStroke(3.dp, TvFocus.frame) else null,
-		interactionSource = interaction
+	val clampedPull = pullProgress.coerceIn(0f, 1f)
+	val scale by animateFloatAsState(
+		targetValue = if (pullReady) 1.08f else 1f + clampedPull * 0.04f,
+		animationSpec = spring(
+			dampingRatio = Spring.DampingRatioMediumBouncy,
+			stiffness = Spring.StiffnessMedium
+		),
+		label = "bigCheckScale"
+	)
+	val containerColor by animateColorAsState(
+		targetValue = if (pullReady) MaterialTheme.colorScheme.primary
+			else MaterialTheme.colorScheme.primaryContainer,
+		animationSpec = tween(durationMillis = 150),
+		label = "bigCheckContainerColor"
+	)
+	val iconColor by animateColorAsState(
+		targetValue = if (pullReady) MaterialTheme.colorScheme.onPrimary
+			else MaterialTheme.colorScheme.onPrimaryContainer,
+		animationSpec = tween(durationMillis = 150),
+		label = "bigCheckIconColor"
+	)
+	val ringTrackColor = MaterialTheme.colorScheme.outlineVariant
+	val ringProgressColor = MaterialTheme.colorScheme.primary
+	Box(
+		modifier = modifier.size(96.dp),
+		contentAlignment = Alignment.Center
 	) {
-		Box(contentAlignment = Alignment.Center) {
-			Icon(
-				painterResource(R.drawable.ic_refresh),
-				contentDescription = contentDescription,
+		if (clampedPull > 0.01f) {
+			val ringAlpha = (clampedPull * 3f).coerceIn(0f, 1f)
+			Canvas(
 				modifier = Modifier
-					.size(44.dp)
+					.requiredSize(114.dp)
 					.graphicsLayer {
-						rotationZ = pullProgress.coerceAtLeast(0f) * 180f
+						scaleX = scale
+						scaleY = scale
 					}
-			)
+			) {
+				val strokeWidth = 4.dp.toPx()
+				val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+				drawArc(
+					color = ringTrackColor.copy(alpha = ringAlpha * 0.45f),
+					startAngle = -90f,
+					sweepAngle = 360f,
+					useCenter = false,
+					style = stroke
+				)
+				drawArc(
+					color = ringProgressColor.copy(alpha = ringAlpha),
+					startAngle = -90f,
+					sweepAngle = clampedPull * 360f,
+					useCenter = false,
+					style = stroke
+				)
+			}
+		}
+		Surface(
+			onClick = onCheck,
+			modifier = Modifier
+				.size(96.dp)
+				.graphicsLayer {
+					scaleX = scale
+					scaleY = scale
+				}
+				.focusRequester(focus),
+			shape = CircleShape,
+			color = containerColor,
+			contentColor = iconColor,
+			// Thicker than the usual frame: it goes round a 96 dp circle, alone on the screen.
+			border = if (focused) BorderStroke(3.dp, TvFocus.frame) else null,
+			interactionSource = interaction
+		) {
+			Box(contentAlignment = Alignment.Center) {
+				Icon(
+					painterResource(R.drawable.ic_refresh),
+					contentDescription = contentDescription,
+					modifier = Modifier
+						.size(44.dp)
+						.graphicsLayer {
+							rotationZ = pullProgress.coerceIn(0f, 1.25f) * 360f
+						}
+				)
+			}
 		}
 	}
 }

@@ -1,11 +1,13 @@
 package com.apkupdater.repository
 
+import com.apkupdater.util.play.buildPlayOkHttpClient
 import com.apkupdater.viewmodel.verifyPlayFileSha256
 import com.aurora.gplayapi.PlayException
 import com.aurora.gplayapi.model.AppFile
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -23,6 +25,15 @@ class PlayDeliveryValidationTest {
     )
 
     @Test
+    fun playHttpClientHasNoDiskCacheOrUserAgentOverride() {
+        val client = buildPlayOkHttpClient()
+        assertNull(client.cache)
+        assertTrue(client.networkInterceptors.isEmpty())
+        assertTrue(client.interceptors.isEmpty())
+        assertEquals(45_000, client.callTimeoutMillis)
+    }
+
+    @Test
     fun validatesHttpsPlayUrlsOnly() {
         assertTrue(hasValidPlayDownloadUrls(listOf(appFile())))
         assertFalse(hasValidPlayDownloadUrls(emptyList()))
@@ -34,11 +45,13 @@ class PlayDeliveryValidationTest {
     fun retriesUnauthorizedByInvalidatingSession() = runBlocking {
         var attempts = 0
         var invalidations = 0
+        val retryReasons = mutableListOf<String>()
         val files = resolvePlayFilesWithRetry(
             maxAttempts = 3,
             baseDelayMs = 0L,
             delayFn = {},
             onInvalidateSession = { invalidations++ },
+            onRetry = { _, reason, _ -> retryReasons += reason },
             fetch = {
                 attempts++
                 if (attempts == 1) throw PlayException.Unauthorized(401)
@@ -47,6 +60,7 @@ class PlayDeliveryValidationTest {
         )
         assertEquals(2, attempts)
         assertEquals(1, invalidations)
+        assertEquals(1, retryReasons.size)
         assertEquals(1, files.size)
     }
 

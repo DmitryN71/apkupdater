@@ -175,6 +175,9 @@ class PlayRepository(
             baseDelayMs = BASE_RETRY_DELAY_MS,
             delayFn = { ms -> delay(ms) },
             onInvalidateSession = { clientProvider.resetSession() },
+            onRetry = { attempt, reason, error ->
+                Log.w(TAG, "Play delivery for ${app.packageName} (${app.versionCode}) attempt $attempt failed: $reason", error)
+            },
             fetch = {
                 clientProvider.playClient.delivery
                     .resolve(
@@ -194,6 +197,7 @@ internal suspend fun resolvePlayFilesWithRetry(
     baseDelayMs: Long = 1_500L,
     delayFn: suspend (Long) -> Unit = { delay(it) },
     onInvalidateSession: () -> Unit = {},
+    onRetry: (attempt: Int, reason: String, error: Throwable?) -> Unit = { _, _, _ -> },
     fetch: suspend () -> List<AppFile>
 ): List<AppFile> {
     var lastError: Throwable? = null
@@ -204,6 +208,7 @@ internal suspend fun resolvePlayFilesWithRetry(
                 return files
             }
             lastError = PlayException.NoFilesAvailable(-1)
+            onRetry(attempt, "empty or non-https delivery urls (${files.size} file(s))", lastError)
             if (attempt < maxAttempts) {
                 onInvalidateSession()
                 delayFn(baseDelayMs * attempt)
@@ -212,6 +217,7 @@ internal suspend fun resolvePlayFilesWithRetry(
             throw e
         } catch (e: PlayException.Unauthorized) {
             lastError = e
+            onRetry(attempt, "unauthorized (${e.code})", e)
             if (attempt < maxAttempts) {
                 onInvalidateSession()
             } else {
@@ -219,6 +225,7 @@ internal suspend fun resolvePlayFilesWithRetry(
             }
         } catch (e: PlayException.RateLimited) {
             lastError = e
+            onRetry(attempt, "rate limited (${e.code})", e)
             if (attempt < maxAttempts) {
                 if (attempt == maxAttempts - 1) {
                     onInvalidateSession()
@@ -229,6 +236,7 @@ internal suspend fun resolvePlayFilesWithRetry(
             }
         } catch (e: PlayException.ServerError) {
             lastError = e
+            onRetry(attempt, "server error (${e.code})", e)
             if (attempt < maxAttempts) {
                 delayFn(baseDelayMs * attempt)
             } else {

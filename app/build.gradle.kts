@@ -18,8 +18,8 @@ android {
         applicationId = "com.apkupdater" + System.getenv("BUILD_TAG").orEmpty()
         minSdk = 23
         targetSdk = 35
-        versionCode = 204
-        versionName = if (buildNumber.isEmpty()) "3.15.2" else "0.0.$buildNumber"
+        versionCode = 205
+        versionName = if (buildNumber.isEmpty()) "3.15.3" else "0.0.$buildNumber"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }

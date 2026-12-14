@@ -267,7 +267,7 @@ abstract class InstallViewModel(
     }.getOrElse {
         Log.e("InstallViewModel", "Could not get a download for ${update.packageName}", it)
         installLog.emitProgress(AppInstallProgress(update.id, 0L))
-        snackInstallFailure(update.name, it, update.id)
+        snackInstallFailure(update.name, it, update.id, update.packageName)
         cancelInstall(update.id)
         null
     }
@@ -601,7 +601,7 @@ abstract class InstallViewModel(
                     installLog.emitProgress(AppInstallProgress(id, 0L))
                     snackInstallFailure(name, IOException(
                         if (downloader.isCancelled(id)) "Canceled" else "Download failed"
-                    ), id)
+                    ), id, packageName)
                     cancelInstall(id)
                 }
             }
@@ -685,7 +685,8 @@ abstract class InstallViewModel(
         // "failed to install — unexpected error" the moment the user pressed Cancel.
         if (id != null && downloader.isCancelled(id)) return
         if (error is ApkMirrorDownload.Stopped) return
-        if (error != null && isCancellation(error)) return
+        if (error is kotlinx.coroutines.CancellationException) return
+        if (id == null && error != null && isCancellation(error)) return
         val playReason = error?.let { playErrorResId(it) }
         val reason = when {
             error == null -> stringer.get(R.string.install_error_unknown)
