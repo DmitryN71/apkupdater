@@ -14,19 +14,37 @@ import com.apkupdater.util.AppJournal
 import com.apkupdater.util.play.PlayClientProvider
 import com.aurora.gplayapi.PlayException
 import com.aurora.gplayapi.model.App
+import com.aurora.gplayapi.model.AppField
 import com.aurora.gplayapi.model.AppFile
+import com.aurora.gplayapi.model.ItemFields
 import com.aurora.gplayapi.model.Restriction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
+import java.io.IOException
 
 
 /** How a manual reset of the anonymous Play check-in session ended. */
 sealed interface PlayAccountSwitch {
     data object Done : PlayAccountSwitch
+    data object EmptyResponse : PlayAccountSwitch
     data class Failed(val reason: String) : PlayAccountSwitch
 }
+
+// gplayapi 4.0.0's default ItemFields.FULL sets every bit 1..128 in x-dfe-item-field-mask,
+// including unmapped/internal bits that Google Play's /fdfe/getItems rejects with an empty
+// 46-byte ItemResponse (HTTP 200, 0 items). Request only the concrete fields APKUpdater uses.
+internal val PLAY_APP_FIELDS: ItemFields = ItemFields.of(
+    AppField.NAME,
+    AppField.ICON,
+    AppField.VERSION,
+    AppField.CHANGELOG,
+    AppField.RESTRICTION,
+    AppField.PRICE
+)
+
+internal val PLAY_PROBE_FIELDS: ItemFields = ItemFields.of(AppField.VERSION)
 
 class PlayRepository(
     private val clientProvider: PlayClientProvider,
@@ -47,13 +65,18 @@ class PlayRepository(
         Log.i(TAG, "Resetting anonymous Google Play session at user's request.")
         return try {
             clientProvider.resetSession()
-            clientProvider.playClient.apps.details("com.google.android.gm")
+            clientProvider.playClient.apps.details("com.google.android.gm", fields = PLAY_PROBE_FIELDS)
             Log.i(TAG, "Created a fresh anonymous Google Play session.")
             PlayAccountSwitch.Done
         } catch (e: CancellationException) {
             throw e
+        } catch (e: PlayException.NotFound) {
+            Log.e(TAG, "Manual session reset returned empty details for probe package", e)
+            clientProvider.resetSession()
+            PlayAccountSwitch.EmptyResponse
         } catch (e: Exception) {
             Log.e(TAG, "Manual session reset failed", e)
+            clientProvider.resetSession()
             PlayAccountSwitch.Failed(e.message ?: e.javaClass.simpleName)
         }
     }
@@ -77,7 +100,9 @@ class PlayRepository(
 
         if (!query.contains(" ") && query.contains(".")) {
             val app = try {
-                withAnonymousRecovery { clientProvider.playClient.apps.details(query) }
+                withAnonymousRecovery {
+                    clientProvider.playClient.apps.details(query, fields = PLAY_APP_FIELDS)
+                }
             } catch (_: PlayException.NotFound) {
                 null
             }
@@ -103,7 +128,7 @@ class PlayRepository(
             }
 
             val hydratedByPkg = withAnonymousRecovery {
-                clientProvider.playClient.apps.details(candidatePackages)
+                clientProvider.playClient.apps.details(candidatePackages, fields = PLAY_APP_FIELDS)
             }.associateBy { it.packageName }
 
             val updates = candidatePackages
@@ -134,9 +159,18 @@ class PlayRepository(
             return@flow
         }
 
-        val details = withAnonymousRecovery {
-            clientProvider.playClient.apps.details(packageNames)
-        }
+        val details = fetchPlayDetailsWithEmptyGuard(
+            requestedCount = packageNames.size,
+            onInvalidateSession = { clientProvider.resetSession() },
+            onEmptyRetry = {
+                Log.w(TAG, "Play returned 0 details for ${packageNames.size} packages; resetting session and retrying once.")
+            },
+            fetch = {
+                withAnonymousRecovery {
+                    clientProvider.playClient.apps.details(packageNames, fields = PLAY_APP_FIELDS)
+                }
+            }
+        )
         val (unavailable, offered) = details.partition {
             it.versionCode <= 0L || it.restriction != Restriction.AVAILABLE
         }
@@ -154,6 +188,7 @@ class PlayRepository(
                     valid.getVersionCode(it.packageName)
                 )
             }
+        AppJournal.add(TAG, "Play: ${details.size}/${packageNames.size} app(s), ${updates.size} update(s).")
         emit(updates)
     }.catch {
         if (it is CancellationException) throw it
@@ -190,6 +225,24 @@ class PlayRepository(
             }
         )
     }
+}
+
+internal suspend fun fetchPlayDetailsWithEmptyGuard(
+    requestedCount: Int,
+    minNonEmptyBatchSize: Int = 5,
+    onInvalidateSession: () -> Unit = {},
+    onEmptyRetry: () -> Unit = {},
+    fetch: suspend () -> List<App>
+): List<App> {
+    val first = fetch()
+    if (first.isNotEmpty() || requestedCount < minNonEmptyBatchSize) return first
+    onEmptyRetry()
+    onInvalidateSession()
+    val second = fetch()
+    if (second.isEmpty()) {
+        throw IOException("Google Play returned empty details for $requestedCount apps")
+    }
+    return second
 }
 
 internal suspend fun resolvePlayFilesWithRetry(

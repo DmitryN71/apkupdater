@@ -224,6 +224,7 @@
     <string name="play_switching_account">Creating a new Google Play session…</string>
     <string name="play_account_switched">New Google Play session ready. You can check or install again.</string>
     <string name="play_account_switch_failed">Could not create a new Google Play session: %1$s</string>
+    <string name="play_account_switch_empty">Google Play accepted the session, but returned no app details. Try again later or switch VPN.</string>
     <string name="play_account_switch_too_soon">Once a minute at most — try again shortly.</string>
     <string name="rustore_switch_device">Draw a new RuStore device</string>
     <string name="rustore_device_switched">New RuStore device. Check for updates again.</string>
@@ -245,7 +246,7 @@
     <string name="apkmirror_open_browser">Open in browser</string>
     <string name="apkmirror_webview_unavailable">Android System WebView could not be started on this device. Tap Update again to open the page in your browser.</string>
     <string name="sources_not_checked">Could not check: %1$s</string>
-    <string name="rustore_device_pool">Check as 16 devices: catches staged rollouts sooner</string>
+    <string name="rustore_device_pool">Check as 10 devices: catches staged rollouts sooner</string>
     <string name="repos_export">Export the list</string>
     <string name="repos_import">Import a list (adds missing ones)</string>
     <string name="repos_exported">Repositories saved: %1$d</string>

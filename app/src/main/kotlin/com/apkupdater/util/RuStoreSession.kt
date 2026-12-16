@@ -10,6 +10,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.random.Random
@@ -49,6 +50,9 @@ class RuStoreSession(private val client: OkHttpClient, private val prefs: Prefs)
 	/** Guards the kept ids in [Prefs], which slots read and grow concurrently. */
 	private val idLock = Any()
 
+	/** Incremented on every [newDevice] so a superseded warm-up never caches stale sessions. */
+	private val generation = AtomicInteger(0)
+
 	private fun lockFor(slot: Int): Any {
 		val fresh = Any()
 		return slotLocks.putIfAbsent(slot, fresh) ?: fresh
@@ -57,12 +61,21 @@ class RuStoreSession(private val client: OkHttpClient, private val prefs: Prefs)
 	/** Cached session of [slot], created on first use. Null when the handshake failed. */
 	fun current(slot: Int = 0): Session? {
 		cached[slot]?.let { return it }
-		return synchronized(lockFor(slot)) { cached[slot] ?: create(slot)?.also { cached[slot] = it } }
+		return synchronized(lockFor(slot)) {
+			cached[slot]?.let { return@synchronized it }
+			val gen = generation.get()
+			create(slot)?.also { if (generation.get() == gen) cached[slot] = it }
+		}
 	}
 
 	/** Forces a new session for [slot] — call after the API rejects the current one with 419. */
 	fun refresh(slot: Int = 0): Session? = synchronized(lockFor(slot)) {
-		create(slot).also { if (it != null) cached[slot] = it else cached.remove(slot) }
+		val gen = generation.get()
+		create(slot).also {
+			if (generation.get() == gen) {
+				if (it != null) cached[slot] = it else cached.remove(slot)
+			}
+		}
 	}
 
 	/**
@@ -75,10 +88,19 @@ class RuStoreSession(private val client: OkHttpClient, private val prefs: Prefs)
 	 * next check does the handshakes again with the new ids.
 	 */
 	fun newDevice() = synchronized(idLock) {
+		generation.incrementAndGet()
 		prefs.ruStoreDeviceId.put(randomHalf())
 		prefs.ruStoreExtraDeviceIds.put(List(POOL_SIZE - 1) { randomHalf() })
 		cached.clear()
 		winners.clear()
+	}
+
+	/**
+	 * Pre-fetches signed sessions for [slot] if not already cached. Safe to run concurrently with
+	 * an update check: both share [lockFor] and [cached], so no duplicate nonce calls are made.
+	 */
+	fun warmSlot(slot: Int) {
+		current(slot)
 	}
 
 	/**
@@ -107,7 +129,7 @@ class RuStoreSession(private val client: OkHttpClient, private val prefs: Prefs)
 
 	private fun create(slot: Int): Session? = runCatching {
 		val deviceId = deviceId(slot)
-		val nonce = fetchNonce(deviceId) ?: return null
+		val nonce = fetchNonce(deviceId, slot) ?: return null
 		Session(deviceId, sign(nonce))
 	}.getOrElse {
 		Log.e("RuStoreSession", "Could not create a signed session.", it)
@@ -115,13 +137,13 @@ class RuStoreSession(private val client: OkHttpClient, private val prefs: Prefs)
 	}
 
 	/**
-	 * The nonce, asked again after a pause when RuStore answers 429 (build 188). Sixteen devices
-	 * make sixteen handshakes at the first check after a start, and Dmitry's log had two of them
-	 * refused that way — those devices then asked unsigned, which is answered with stale data.
-	 * Runs on an OkHttp thread inside the signing interceptor, so a short sleep blocks nothing else.
+	 * The nonce, asked again after a short pause when RuStore answers 429.
+	 * Extra pool slots retry at most once so a rate-limited extra slot never stalls the whole check
+	 * for several seconds behind a slot lock.
 	 */
-	private fun fetchNonce(deviceId: String): String? {
-		NONCE_RETRY_MS.forEach { pause ->
+	private fun fetchNonce(deviceId: String, slot: Int): String? {
+		val delays = nonceRetryDelays(slot)
+		delays.forEach { pause ->
 			val (nonce, limited) = requestNonce(deviceId)
 			if (!limited) return nonce
 			Thread.sleep(pause)
@@ -221,16 +243,13 @@ class RuStoreSession(private val client: OkHttpClient, private val prefs: Prefs)
 		 * for all 13. The ids are KEPT, like slot 0's, so the answer is the same from one check to
 		 * the next instead of updates appearing and vanishing (build 158).
 		 *
-		 * Four in 186, sixteen since 187. Dmitry still needed about eight "New device" presses to
-		 * see a Yandex Drive update, and measured on 2026-10-24 it was offered to 3 of 40 fresh ids
-		 * (7.5%), Avito to 5%, Беру to 7.5%. RuStore's choice is fixed per id — 16 ids asked three
-		 * times over, not one answer changed — so a kept pool only ever holds the tickets it drew:
-		 * at 7.5% four ids see the update 27% of the time, sixteen 71%. Sixteen batch calls
-		 * fired together came back in 0.16 s with no 429; the check asks them all at once (OkHttp
-		 * caps it at five per host). Thirty-two would reach 92%, at twice the requests from one
-		 * address, which is what a rate limit would be keyed on.
+		 * Ten since build 206: RuStore's nginx `/v1/secure/nonce` enforces a leaky-bucket burst of
+		 * 11 immediate requests (measured 2026-12-16: requests 1..11 return 200 in 0.35 s, 12..16
+		 * hit 429 and force a 4+ s backoff stall on cold start and after every "New device"). Ten
+		 * devices fit cleanly inside the burst with zero 429s (~0.26 s total) while still catching
+		 * ~54% of a 7.5% rollout on a single check.
 		 */
-		const val POOL_SIZE = 16
+		const val POOL_SIZE = 10
 
 		/**
 		 * The internal request header naming the device slot a call is made as. Read and removed
@@ -239,7 +258,11 @@ class RuStoreSession(private val client: OkHttpClient, private val prefs: Prefs)
 		const val SLOT_HEADER = "X-APKUpdater-RuStore-Slot"
 
 		/** Pauses before asking for a nonce again after a 429, see fetchNonce. */
-		private val NONCE_RETRY_MS = listOf(1_000L, 3_000L)
+		internal val PRIMARY_NONCE_RETRY_MS = listOf(500L, 1_500L)
+		internal val EXTRA_NONCE_RETRY_MS = listOf(500L)
+
+		internal fun nonceRetryDelays(slot: Int): List<Long> =
+			if (slot == 0) PRIMARY_NONCE_RETRY_MS else EXTRA_NONCE_RETRY_MS
 
 		fun poolSize(prefs: Prefs) = if (prefs.ruStoreDevicePool.get()) POOL_SIZE else 1
 

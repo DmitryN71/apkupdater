@@ -3,10 +3,13 @@ package com.apkupdater.repository
 import com.apkupdater.util.play.buildPlayOkHttpClient
 import com.apkupdater.viewmodel.verifyPlayFileSha256
 import com.aurora.gplayapi.PlayException
+import com.aurora.gplayapi.model.App
 import com.aurora.gplayapi.model.AppFile
+import com.aurora.gplayapi.model.ItemFields
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +26,59 @@ class PlayDeliveryValidationTest {
         sha1 = "",
         sha256 = ""
     )
+
+    @Test
+    fun playFieldMasksAvoidBrokenFullPreset() {
+        assertNotEquals(ItemFields.FULL, PLAY_APP_FIELDS)
+        assertNotEquals(ItemFields.FULL, PLAY_PROBE_FIELDS)
+    }
+
+    @Test
+    fun emptyDetailsGuardRetriesOnceAndThrowsIfStillEmpty() = runBlocking {
+        var calls = 0
+        var invalidations = 0
+        var threw = false
+        try {
+            fetchPlayDetailsWithEmptyGuard(
+                requestedCount = 10,
+                onInvalidateSession = { invalidations++ },
+                fetch = {
+                    calls++
+                    emptyList()
+                }
+            )
+        } catch (_: IOException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertEquals(2, calls)
+        assertEquals(1, invalidations)
+    }
+
+    @Test
+    fun emptyDetailsGuardRecoversOnRetryAndAllowsTinyBatches() = runBlocking {
+        var calls = 0
+        var invalidations = 0
+        val recovered = fetchPlayDetailsWithEmptyGuard(
+            requestedCount = 10,
+            onInvalidateSession = { invalidations++ },
+            fetch = {
+                calls++
+                if (calls == 1) emptyList() else listOf(App(packageName = "com.example.app"))
+            }
+        )
+        assertEquals(2, calls)
+        assertEquals(1, invalidations)
+        assertEquals(1, recovered.size)
+
+        val tiny = fetchPlayDetailsWithEmptyGuard(
+            requestedCount = 2,
+            onInvalidateSession = { invalidations++ },
+            fetch = { emptyList() }
+        )
+        assertTrue(tiny.isEmpty())
+        assertEquals(1, invalidations)
+    }
 
     @Test
     fun playHttpClientHasNoDiskCacheOrUserAgentOverride() {

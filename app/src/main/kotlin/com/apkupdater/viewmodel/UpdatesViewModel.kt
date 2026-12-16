@@ -41,6 +41,7 @@ import com.apkupdater.util.launchWithMutex
 import com.apkupdater.util.recordInstall
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -855,10 +856,24 @@ class UpdatesViewModel(
 	 * only way to be offered a version this device is not in line for yet. Cheap enough to need
 	 * no limit; it costs one handshake on the next check.
 	 */
-	fun switchRuStoreDevice() = viewModelScope.launch(Dispatchers.IO) {
-		ruStoreSession.newDevice()
-		Log.i("UpdatesViewModel", "RuStore device re-rolled at the user's request.")
-		snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.rustore_device_switched)))
+	private var ruStoreWarmUpJob: Job? = null
+
+	fun switchRuStoreDevice() {
+		ruStoreWarmUpJob?.cancel()
+		ruStoreWarmUpJob = viewModelScope.launch(Dispatchers.IO) {
+			ruStoreSession.newDevice()
+			Log.i("UpdatesViewModel", "RuStore device re-rolled at the user's request.")
+			snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.rustore_device_switched)))
+			// Pre-warm the new device pool immediately so the next RuStore check does not wait
+			// for handshakes. Shares per-slot locks with current(), so starting a check early
+			// joins the in-flight handshakes without issuing duplicate nonce calls.
+			val slots = RuStoreSession.poolSize(prefs)
+			coroutineScope {
+				(0 until slots).forEach { slot ->
+					launch { ruStoreSession.warmSlot(slot) }
+				}
+			}
+		}
 	}
 
 	/**
@@ -954,6 +969,7 @@ class UpdatesViewModel(
 			val message = try {
 				when (val result = playRepository.switchAccount()) {
 					PlayAccountSwitch.Done -> stringer.get(R.string.play_account_switched)
+					PlayAccountSwitch.EmptyResponse -> stringer.get(R.string.play_account_switch_empty)
 					is PlayAccountSwitch.Failed ->
 						stringer.get(R.string.play_account_switch_failed, result.reason)
 				}

@@ -223,6 +223,7 @@
     <string name="play_switching_account">Создаю новую сессию Google Play…</string>
     <string name="play_account_switched">Новая сессия Google Play готова. Можно проверить или установить заново.</string>
     <string name="play_account_switch_failed">Не удалось создать новую сессию Google Play: %1$s</string>
+    <string name="play_account_switch_empty">Google Play принял сессию, но вернул пустой ответ. Попробуйте позже или смените VPN.</string>
     <string name="play_account_switch_too_soon">Не чаще раза в минуту — попробуйте чуть позже.</string>
     <string name="rustore_switch_device">Сменить устройство для RuStore</string>
     <string name="rustore_device_switched">Новое устройство RuStore. Проверьте обновления ещё раз.</string>
@@ -244,7 +245,7 @@
     <string name="apkmirror_open_browser">Открыть в браузере</string>
     <string name="apkmirror_webview_unavailable">Не удалось запустить системный Android System WebView на этом устройстве. Нажмите «Обновить» еще раз – страница откроется в браузере.</string>
     <string name="sources_not_checked">Не удалось проверить: %1$s</string>
-    <string name="rustore_device_pool">Проверять как 16 устройств: постепенные обновления приходят раньше</string>
+    <string name="rustore_device_pool">Проверять как 10 устройств: постепенные обновления приходят раньше</string>
     <string name="repos_export">Экспорт списка</string>
     <string name="repos_import">Импорт списка (добавит недостающие)</string>
     <string name="repos_exported">Сохранено репозиториев: %1$d</string>
