@@ -85,7 +85,7 @@
     <string name="no_direct_download">В этом релизе нет готового APK — открываю его страницу</string>
     <string name="play_no_files">Google Play не выдал ссылку на скачивание. Обычно это временное ограничение — попробуйте позже.</string>
     <string name="play_not_supported">В Google Play нет версии этого приложения для этого устройства.</string>
-    <string name="play_not_purchased">Это платное приложение. APKUpdater входит в Google Play анонимно и не может скачивать покупки.</string>
+    <string name="play_not_purchased">Google Play отказал в выдаче (платное приложение или ограничение региона/сессии). Попробуйте сменить сессию или VPN.</string>
     <string name="play_app_removed">Приложения больше нет в Google Play.</string>
     <string name="fake_play_store">Установщик — Play Store</string>
     <string name="skip_cd">Пропустить</string>
@@ -222,9 +222,15 @@
     <string name="play_switch_account">Новая сессия Google Play</string>
     <string name="play_switching_account">Создаю новую сессию Google Play…</string>
     <string name="play_account_switched">Новая сессия Google Play готова. Можно проверить или установить заново.</string>
+    <string name="play_account_switched_fallback">Диспенсер Aurora временно недоступен (%1$s) – включен резервный прямой вход Google Play.</string>
     <string name="play_account_switch_failed">Не удалось создать новую сессию Google Play: %1$s</string>
     <string name="play_account_switch_empty">Google Play принял сессию, но вернул пустой ответ. Попробуйте позже или смените VPN.</string>
-    <string name="play_account_switch_too_soon">Не чаще раза в минуту — попробуйте чуть позже.</string>
+    <string name="play_account_switch_too_soon">Не чаще раза в минуту – попробуйте чуть позже.</string>
+    <string name="play_direct_checkin">Прямой вход без диспенсера</string>
+    <string name="play_direct_checkin_subtitle">Резервный режим. По умолчанию используется диспенсер Aurora с автопереходом сюда при сбое – включайте вручную только при проблемах с диспенсером.</string>
+    <string name="play_direct_checkin_warning_title">Прямой вход без диспенсера</string>
+    <string name="play_direct_checkin_warning">По умолчанию APKUpdater входит в Google Play через диспенсер анонимных аккаунтов Aurora и сам переключается на прямой вход, если диспенсер временно не отвечает.\n\nЕсли включить прямой вход принудительно:\n\n• Обновлений будет меньше – часть постепенных раскаток и региональных версий Google Play отдает только аккаунтам.\n\n• Из РФ без VPN Google Play может отказывать в скачивании даже бесплатных приложений.\n\nНе включайте эту настройку без крайней необходимости – при сбое диспенсера приложение и так перейдет на резервный режим автоматически.</string>
+    <string name="play_direct_checkin_confirm">Все равно включить</string>
     <string name="rustore_switch_device">Сменить устройство для RuStore</string>
     <string name="rustore_device_switched">Новое устройство RuStore. Проверьте обновления ещё раз.</string>
     <string name="source_appgallery">Huawei AppGallery</string>

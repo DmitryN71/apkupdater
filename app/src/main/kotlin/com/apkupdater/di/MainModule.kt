@@ -344,7 +344,7 @@ val mainModule = module {
 
 	single { BackgroundInstaller(androidContext(), get(), get(), get()) }
 
-	single { PlayClientProvider(androidContext()) }
+	single { PlayClientProvider(androidContext(), get()) }
 
 	viewModel { MainViewModel(get()) }
 
@@ -352,7 +352,7 @@ val mainModule = module {
 
 	viewModel { UpdatesViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), androidContext(), get(), get(), get(), get(), get(), get()) }
 
-	viewModel { SettingsViewModel(get(), get(), WorkManager.getInstance(get()), get(), get(), get(), get(), androidContext(), get(), get(), get()) }
+	viewModel { SettingsViewModel(get(), get(), WorkManager.getInstance(get()), get(), get(), get(), get(), androidContext(), get(), get(), get(), get()) }
 
 	viewModel { SearchViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), androidContext(), get(), get(), get(), get()) }
 

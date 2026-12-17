@@ -61,6 +61,10 @@ class Prefs(
 	val useAptoide = boolean("useAptoide", defValue = true, backed = true)
 	val useApkPure = boolean("useApkPure", defValue = true, backed = true)
 	val usePlay = boolean("usePlay", defValue = true, backed = true)
+	// Fallback Play mode: bypass Aurora's token dispenser and use accountless device check-in.
+	// Off by default (dispenser is primary with automatic fallback to direct check-in on outage)
+	// and only switched on manually through a warning dialog.
+	val playDirectCheckIn = boolean("playDirectCheckIn", defValue = false, backed = true)
 	// On by default on a device in Russia since build 185 (util/DeviceCountry.kt), off elsewhere.
 	// It was off for everyone, and a newcomer on 4PDA found no Yota, Spar or VK Messenger — all
 	// in RuStore — and took the app for broken. Only the default moved: whoever switched it off

@@ -969,6 +969,9 @@ class UpdatesViewModel(
 			val message = try {
 				when (val result = playRepository.switchAccount()) {
 					PlayAccountSwitch.Done -> stringer.get(R.string.play_account_switched)
+					is PlayAccountSwitch.DoneFallback ->
+						stringer.get(R.string.play_account_switched_fallback, result.reason)
+					PlayAccountSwitch.TooSoon -> stringer.get(R.string.play_account_switch_too_soon)
 					PlayAccountSwitch.EmptyResponse -> stringer.get(R.string.play_account_switch_empty)
 					is PlayAccountSwitch.Failed ->
 						stringer.get(R.string.play_account_switch_failed, result.reason)

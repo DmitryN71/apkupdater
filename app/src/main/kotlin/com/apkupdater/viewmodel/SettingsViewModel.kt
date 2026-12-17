@@ -41,6 +41,7 @@ import com.apkupdater.util.SnackBar
 import com.apkupdater.util.Stringer
 import com.apkupdater.util.Themer
 import com.apkupdater.util.UpdatesNotification
+import com.apkupdater.util.play.PlayClientProvider
 import com.apkupdater.worker.UpdatesWorker
 import android.content.Context
 import android.net.Uri
@@ -68,7 +69,8 @@ class SettingsViewModel(
 	private val context: Context,
 	private val snackBar: SnackBar,
 	private val stringer: Stringer,
-	private val watchList: WatchList
+	private val watchList: WatchList,
+	private val playClientProvider: PlayClientProvider
 ) : ViewModel() {
 
 	val state = MutableStateFlow<SettingsUiState>(SettingsUiState.Settings)
@@ -138,6 +140,11 @@ class SettingsViewModel(
 	fun setUseApkPure(b: Boolean) = prefs.useApkPure.put(b)
 	fun getUsePlay() = prefs.usePlay.get()
 	fun setUsePlay(b: Boolean) = prefs.usePlay.put(b)
+	fun getPlayDirectCheckIn() = prefs.playDirectCheckIn.get()
+	fun setPlayDirectCheckIn(b: Boolean) {
+		prefs.playDirectCheckIn.put(b)
+		playClientProvider.onModeChanged()
+	}
 	fun getUseRuStore() = prefs.useRuStore.get()
 	fun setUseAppGallery(b: Boolean) = prefs.useAppGallery.put(b)
 	fun getUseAppGallery() = prefs.useAppGallery.get()

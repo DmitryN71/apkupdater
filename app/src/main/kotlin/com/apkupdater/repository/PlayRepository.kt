@@ -12,6 +12,7 @@ import com.apkupdater.data.ui.isPackageName
 import com.apkupdater.prefs.Prefs
 import com.apkupdater.util.AppJournal
 import com.apkupdater.util.play.PlayClientProvider
+import com.apkupdater.util.play.PlaySessionMode
 import com.aurora.gplayapi.PlayException
 import com.aurora.gplayapi.model.App
 import com.aurora.gplayapi.model.AppField
@@ -23,11 +24,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 
 
-/** How a manual reset of the anonymous Play check-in session ended. */
+/** How a manual reset of the Google Play session ended. */
 sealed interface PlayAccountSwitch {
     data object Done : PlayAccountSwitch
+    data class DoneFallback(val reason: String) : PlayAccountSwitch
+    data object TooSoon : PlayAccountSwitch
     data object EmptyResponse : PlayAccountSwitch
     data class Failed(val reason: String) : PlayAccountSwitch
 }
@@ -55,19 +59,59 @@ class PlayRepository(
         private const val MAX_SEARCH_RESULTS = 10
         private const val MAX_DELIVERY_ATTEMPTS = 3
         private const val BASE_RETRY_DELAY_MS = 1_500L
+        /** Shared with every Aurora user, so don't ask the dispenser for a new account more often. */
+        private const val FORCED_DISPENSER_COOLDOWN_MS = 60_000L
     }
 
+    private val lastForcedDispenserSwitch = AtomicLong(0L)
+
     /**
-     * Resets the anonymous Play device check-in session and warms up a fresh one immediately
-     * so the user gets confirmation (or an error) right away.
+     * Resets the Google Play session and warms up a fresh one immediately so the user gets
+     * confirmation (or an error) right away. In default dispenser mode, enforces a 60-second
+     * cooldown and falls back to direct check-in if Aurora's dispenser is unreachable.
      */
     suspend fun switchAccount(): PlayAccountSwitch {
-        Log.i(TAG, "Resetting anonymous Google Play session at user's request.")
+        if (prefs.playDirectCheckIn.get()) {
+            Log.i(TAG, "Resetting direct Google Play session at user's request.")
+            return try {
+                clientProvider.resetSession()
+                clientProvider.playClient.apps.details("com.google.android.gm", fields = PLAY_PROBE_FIELDS)
+                AppJournal.add(TAG, "Play (${PlaySessionMode.DIRECT.label}): new session ready.")
+                PlayAccountSwitch.Done
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PlayException.NotFound) {
+                Log.e(TAG, "Manual direct session reset returned empty details for probe package", e)
+                clientProvider.resetSession()
+                PlayAccountSwitch.EmptyResponse
+            } catch (e: Exception) {
+                Log.e(TAG, "Manual direct session reset failed", e)
+                clientProvider.resetSession()
+                PlayAccountSwitch.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        if (now - lastForcedDispenserSwitch.get() < FORCED_DISPENSER_COOLDOWN_MS) {
+            return PlayAccountSwitch.TooSoon
+        }
+        lastForcedDispenserSwitch.set(now)
+
+        Log.i(TAG, "Switching Google Play dispenser account at user's request.")
+        val dispenserResult = clientProvider.forceRefreshDispensedSession()
+        val dispenserFailure = dispenserResult.exceptionOrNull()
+
         return try {
-            clientProvider.resetSession()
             clientProvider.playClient.apps.details("com.google.android.gm", fields = PLAY_PROBE_FIELDS)
-            Log.i(TAG, "Created a fresh anonymous Google Play session.")
-            PlayAccountSwitch.Done
+            if (dispenserFailure == null) {
+                AppJournal.add(TAG, "Play (${PlaySessionMode.DISPENSER.label}): switched to a fresh account.")
+                PlayAccountSwitch.Done
+            } else {
+                val reason = dispenserFailure.message?.takeIf { it.isNotBlank() }
+                    ?: dispenserFailure.javaClass.simpleName
+                AppJournal.add(TAG, "Play (${PlaySessionMode.DIRECT_FALLBACK.label}): new fallback session ready.")
+                PlayAccountSwitch.DoneFallback(reason)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: PlayException.NotFound) {
@@ -81,11 +125,11 @@ class PlayRepository(
         }
     }
 
-    private suspend fun <T> withAnonymousRecovery(block: suspend () -> T): T {
+    private suspend fun <T> withSessionRecovery(block: suspend () -> T): T {
         return try {
             block()
         } catch (e: PlayException.Unauthorized) {
-            Log.w(TAG, "Anonymous Play session rejected (${e.code}), minting a fresh session and retrying.", e)
+            Log.w(TAG, "Play session rejected (${e.code}), minting a fresh session and retrying.", e)
             clientProvider.resetSession()
             block()
         }
@@ -100,7 +144,7 @@ class PlayRepository(
 
         if (!query.contains(" ") && query.contains(".")) {
             val app = try {
-                withAnonymousRecovery {
+                withSessionRecovery {
                     clientProvider.playClient.apps.details(query, fields = PLAY_APP_FIELDS)
                 }
             } catch (_: PlayException.NotFound) {
@@ -127,7 +171,7 @@ class PlayRepository(
                 return@flow
             }
 
-            val hydratedByPkg = withAnonymousRecovery {
+            val hydratedByPkg = withSessionRecovery {
                 clientProvider.playClient.apps.details(candidatePackages, fields = PLAY_APP_FIELDS)
             }.associateBy { it.packageName }
 
@@ -166,7 +210,7 @@ class PlayRepository(
                 Log.w(TAG, "Play returned 0 details for ${packageNames.size} packages; resetting session and retrying once.")
             },
             fetch = {
-                withAnonymousRecovery {
+                withSessionRecovery {
                     clientProvider.playClient.apps.details(packageNames, fields = PLAY_APP_FIELDS)
                 }
             }
@@ -188,7 +232,10 @@ class PlayRepository(
                     valid.getVersionCode(it.packageName)
                 )
             }
-        AppJournal.add(TAG, "Play: ${details.size}/${packageNames.size} app(s), ${updates.size} update(s).")
+        AppJournal.add(
+            TAG,
+            "Play (${clientProvider.activeMode.label}): ${details.size}/${packageNames.size} app(s), ${updates.size} update(s)."
+        )
         emit(updates)
     }.catch {
         if (it is CancellationException) throw it
