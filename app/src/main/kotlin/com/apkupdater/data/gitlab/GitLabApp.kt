@@ -3,7 +3,9 @@ package com.apkupdater.data.gitlab
 data class GitLabApp(
     val packageName: String,
     val user: String,
-    val repo: String
+    val repo: String,
+    val releaseInclude: String = "",
+    val releaseExclude: String = ""
 )
 
 val GitLabApps = listOf(

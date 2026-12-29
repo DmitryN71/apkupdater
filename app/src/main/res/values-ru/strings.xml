@@ -148,6 +148,10 @@
     <string name="invalid_repo_url">Неверный URL. Используйте github.com/user/repo или gitlab.com/user/repo</string>
     <string name="delete">Удалить</string>
     <string name="link_installed_app">Привязать к приложению (опционально)</string>
+    <string name="custom_repo_include">Только релизы с текстом (опционально)</string>
+    <string name="custom_repo_include_hint">например: Beta</string>
+    <string name="custom_repo_exclude">Исключить релизы с текстом (опционально)</string>
+    <string name="custom_repo_exclude_hint">например: Nightly</string>
     <string name="shizuku_install_not_supported">Установка через Shizuku не поддерживается для этого приложения.</string>
     <string name="all_up_to_date">Все приложения обновлены!</string>
     <string name="install_all">Обновить все</string>

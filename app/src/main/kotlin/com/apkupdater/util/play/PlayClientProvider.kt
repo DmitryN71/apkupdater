@@ -270,10 +270,10 @@ class PlayClientProvider(
             okHttpClient.newCall(request).execute().use { response ->
                 val body = response.body.string()
                 if (!response.isSuccessful) {
-                    throw IOException("Dispenser HTTP ${response.code}")
+                    throw IOException("HTTP ${response.code}")
                 }
                 parseDispenserResponse(body)
-                    ?: throw IOException("Dispenser returned no account credentials")
+                    ?: throw IOException("Empty account credentials")
             }
         }
 

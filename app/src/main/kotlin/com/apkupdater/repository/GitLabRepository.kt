@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import com.apkupdater.data.github.GitProvider
+import com.apkupdater.data.github.matchesReleaseFilter
 import com.apkupdater.data.gitlab.GitLabApp
 import com.apkupdater.data.gitlab.GitLabApps
 import com.apkupdater.data.gitlab.GitLabRelease
@@ -31,7 +32,15 @@ class GitLabRepository(
     private fun loadAllApps(): List<GitLabApp> {
         val custom = prefs.customGitRepos.get()
             .filter { it.platform == GitProvider.GITLAB }
-            .map { GitLabApp(it.installedPackageName.ifEmpty { it.packageName }, it.user, it.repo) }
+            .map {
+                GitLabApp(
+                    packageName = it.installedPackageName.ifEmpty { it.packageName },
+                    user = it.user,
+                    repo = it.repo,
+                    releaseInclude = it.releaseInclude.orEmpty(),
+                    releaseExclude = it.releaseExclude.orEmpty()
+                )
+            }
         // Custom repos override hardcoded entries with same user/repo to prevent duplicates
         val customKeys = custom.map { "${it.user}/${it.repo}".lowercase() }.toSet()
         val filtered = GitLabApps.filter { "${it.user}/${it.repo}".lowercase() !in customKeys }
@@ -44,7 +53,7 @@ class GitLabRepository(
         loadAllApps().forEach { app ->
             val installedApp = apps.find { it.packageName == app.packageName }
             if (installedApp != null) {
-                checks.add(checkApp(apps, app.user, app.repo, app.packageName, installedApp.version, null, tally))
+                checks.add(checkApp(apps, app.user, app.repo, app.packageName, installedApp.version, null, app.releaseInclude, app.releaseExclude, tally))
             } else if (app.packageName.contains("/")) {
                 // Custom repo — try fuzzy name match against installed apps
                 val fuzzyMatch = apps.find { installed ->
@@ -54,7 +63,7 @@ class GitLabRepository(
                     installed.name.contains(app.repo, ignoreCase = true)
                 }
                 if (fuzzyMatch != null) {
-                    checks.add(checkApp(apps, app.user, app.repo, fuzzyMatch.packageName, fuzzyMatch.version, null, tally))
+                    checks.add(checkApp(apps, app.user, app.repo, fuzzyMatch.packageName, fuzzyMatch.version, null, app.releaseInclude, app.releaseExclude, tally))
                 }
                 // If no match found, skip — user needs to link the repo to an installed app in Settings
             }
@@ -74,10 +83,13 @@ class GitLabRepository(
         packageName: String,
         currentVersion: String,
         extra: Regex?,
+        releaseInclude: String = "",
+        releaseExclude: String = "",
         tally: FailureTally? = null
     ) = flow {
         // The installed side through filterVersionTag too — see GitHubRepository.checkApp.
         val releases = service.getReleases(user, repo)
+            .filter { matchesReleaseFilter(it.name, it.tag_name, include = releaseInclude, exclude = releaseExclude) }
             .filter { compareVersionNames(it.tag_name, currentVersion) > 0 }
 
         if (releases.isNotEmpty()) {
@@ -115,7 +127,7 @@ class GitLabRepository(
 
         loadAllApps().forEach { app ->
             if (app.repo.contains(text, true) || app.user.contains(text, true) || app.packageName.contains(text, true)) {
-                checks.add(checkApp(null, app.user, app.repo, app.packageName, "?", null, tally))
+                checks.add(checkApp(null, app.user, app.repo, app.packageName, "?", null, app.releaseInclude, app.releaseExclude, tally))
             }
         }
 
@@ -137,7 +149,7 @@ class GitLabRepository(
     suspend fun lookup(user: String, repo: String) = flow {
         val tally = FailureTally()
         val known = loadAllApps().find { it.user.equals(user, true) && it.repo.equals(repo, true) }
-        checkApp(null, user, repo, known?.packageName ?: "$user/$repo", "?", null, tally)
+        checkApp(null, user, repo, known?.packageName ?: "$user/$repo", "?", null, known?.releaseInclude.orEmpty(), known?.releaseExclude.orEmpty(), tally)
             .collect { found ->
                 tally.throwIfAllFailed(1, "GitLab")
                 emit(Result.success(found))

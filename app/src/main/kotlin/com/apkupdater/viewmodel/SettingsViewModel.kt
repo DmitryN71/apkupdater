@@ -494,19 +494,47 @@ class SettingsViewModel(
 		_customReposRevision.value++
 	}
 
-	fun addCustomGitRepo(url: String, installedPkgName: String = ""): Boolean {
+	fun addCustomGitRepo(
+		url: String,
+		installedPkgName: String = "",
+		releaseInclude: String = "",
+		releaseExclude: String = ""
+	): Boolean {
 		val repo = parseRepoUrl(url) ?: return false
 		val current = prefs.customGitRepos.get()
+		val inc = releaseInclude.trim().ifEmpty { null }
+		val exc = releaseExclude.trim().ifEmpty { null }
 		if (current.any { it.user == repo.user && it.repo == repo.repo }) return true
-		prefs.customGitRepos.put(current + repo.copy(installedPackageName = installedPkgName))
+		prefs.customGitRepos.put(
+			current + repo.copy(
+				installedPackageName = installedPkgName,
+				releaseInclude = inc,
+				releaseExclude = exc
+			)
+		)
 		return true
 	}
 
-	fun updateCustomGitRepo(id: String, url: String, installedPkgName: String): Boolean {
+	fun updateCustomGitRepo(
+		id: String,
+		url: String,
+		installedPkgName: String,
+		releaseInclude: String = "",
+		releaseExclude: String = ""
+	): Boolean {
 		val parsed = parseRepoUrl(url) ?: return false
 		val current = prefs.customGitRepos.get()
+		val inc = releaseInclude.trim().ifEmpty { null }
+		val exc = releaseExclude.trim().ifEmpty { null }
 		prefs.customGitRepos.put(current.map {
-			if (it.id == id) parsed.copy(id = id, installedPackageName = installedPkgName) else it
+			if (it.id == id) {
+				parsed.copy(
+					id = id,
+					installedPackageName = installedPkgName,
+					releaseInclude = inc,
+					releaseExclude = exc
+				)
+			} else it
 		})
 		return true
 	}
@@ -677,8 +705,10 @@ class SettingsViewModel(
 			val name: String? = raw.repo
 			val platform: GitProvider? = raw.platform
 			val app: String? = raw.installedPackageName
+			val inc = raw.releaseInclude?.trim()?.ifEmpty { null }
+			val exc = raw.releaseExclude?.trim()?.ifEmpty { null }
 			if (user.isNullOrBlank() || name.isNullOrBlank()) null
-			else CustomGitRepo(platform ?: GitProvider.GITHUB, user, name, "$user/$name", app.orEmpty())
+			else CustomGitRepo(platform ?: GitProvider.GITHUB, user, name, "$user/$name", app.orEmpty(), releaseInclude = inc, releaseExclude = exc)
 		}
 		clean.forEach { repo ->
 			val index = current.indexOfFirst {
@@ -686,10 +716,16 @@ class SettingsViewModel(
 			}
 			if (index >= 0) {
 				known++
-				val own: String? = current[index].installedPackageName
-				if (own.isNullOrEmpty() && repo.installedPackageName.isNotEmpty()) {
-					current[index] = current[index].copy(installedPackageName = repo.installedPackageName)
-				}
+				val existing = current[index]
+				val ownApp: String? = existing.installedPackageName
+				val ownInc: String? = existing.releaseInclude
+				val ownExc: String? = existing.releaseExclude
+				val updated = existing.copy(
+					installedPackageName = if (ownApp.isNullOrEmpty()) repo.installedPackageName else existing.installedPackageName,
+					releaseInclude = if (ownInc.isNullOrBlank()) repo.releaseInclude else existing.releaseInclude,
+					releaseExclude = if (ownExc.isNullOrBlank()) repo.releaseExclude else existing.releaseExclude
+				)
+				if (updated != existing) current[index] = updated
 			} else {
 				// A new id: one from another phone's file could collide with an entry here.
 				current += repo.copy(id = java.util.UUID.randomUUID().toString())

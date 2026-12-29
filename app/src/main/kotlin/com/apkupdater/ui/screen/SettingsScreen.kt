@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Warning
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
+import com.apkupdater.data.github.formatRepoSubtitle
 import com.apkupdater.ui.theme.AccentPresets
 import com.apkupdater.ui.theme.parseHexColor
 import com.apkupdater.ui.theme.resolveAccentColor
@@ -1084,6 +1087,9 @@ fun CustomRepos(viewModel: SettingsViewModel) = LazyColumn(Modifier.fillMaxSize(
 		var appQuery by remember { mutableStateOf("") }
 		var selectedPkgName by remember { mutableStateOf("") }
 		var appDropdownExpanded by remember { mutableStateOf(false) }
+		// Optional release title/tag keyword filters (comma-separated, case-insensitive).
+		var releaseInclude by remember { mutableStateOf("") }
+		var releaseExclude by remember { mutableStateOf("") }
 		LaunchedEffect(Unit) { viewModel.loadInstalledApps() }
 		val allApps = viewModel.installedApps.collectAsStateWithLifecycle().value
 
@@ -1140,8 +1146,27 @@ fun CustomRepos(viewModel: SettingsViewModel) = LazyColumn(Modifier.fillMaxSize(
 			}
 		}
 
+		TvTextField(
+			value = releaseInclude,
+			onValueChange = { releaseInclude = it },
+			label = { Text(stringResource(R.string.custom_repo_include)) },
+			placeholder = { Text(stringResource(R.string.custom_repo_include_hint)) },
+			leadingIcon = Icons.Outlined.FilterAlt,
+			modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+		)
+
+		TvTextField(
+			value = releaseExclude,
+			onValueChange = { releaseExclude = it },
+			label = { Text(stringResource(R.string.custom_repo_exclude)) },
+			placeholder = { Text(stringResource(R.string.custom_repo_exclude_hint)) },
+			leadingIcon = Icons.Outlined.Block,
+			modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+		)
+
 		fun clearRepoForm() {
-			repoUrl = ""; errorMsg = null; appQuery = ""; selectedPkgName = ""; editingId = null
+			repoUrl = ""; errorMsg = null; appQuery = ""; selectedPkgName = ""
+			releaseInclude = ""; releaseExclude = ""; editingId = null
 		}
 
 		Row(
@@ -1158,8 +1183,11 @@ fun CustomRepos(viewModel: SettingsViewModel) = LazyColumn(Modifier.fillMaxSize(
 				enabled = repoUrl.isNotBlank(),
 				onClick = {
 					val id = editingId
-					val success = if (id != null) viewModel.updateCustomGitRepo(id, repoUrl, selectedPkgName)
-						else viewModel.addCustomGitRepo(repoUrl, selectedPkgName)
+					val success = if (id != null) {
+						viewModel.updateCustomGitRepo(id, repoUrl, selectedPkgName, releaseInclude, releaseExclude)
+					} else {
+						viewModel.addCustomGitRepo(repoUrl, selectedPkgName, releaseInclude, releaseExclude)
+					}
 					if (success) {
 						clearRepoForm()
 						repos = viewModel.getCustomGitRepos()
@@ -1189,7 +1217,7 @@ fun CustomRepos(viewModel: SettingsViewModel) = LazyColumn(Modifier.fillMaxSize(
 					val deleteFocus = remember { FocusRequester() }
 					SettingsRow(
 						text = "${repo.user}/${repo.repo}",
-						subtitle = repo.installedPackageName.ifEmpty { null },
+						subtitle = formatRepoSubtitle(repo.installedPackageName, repo.releaseInclude, repo.releaseExclude),
 						icon = if (repo.platform == GitProvider.GITHUB) R.drawable.ic_github else R.drawable.ic_gitlab,
 						selected = editingId == repo.id,
 						modifier = Modifier.focusRequester(rowFocus).focusProperties { right = deleteFocus },
@@ -1199,6 +1227,8 @@ fun CustomRepos(viewModel: SettingsViewModel) = LazyColumn(Modifier.fillMaxSize(
 							selectedPkgName = repo.installedPackageName
 							appQuery = allApps.find { it.packageName == repo.installedPackageName }?.name
 								?: repo.installedPackageName
+							releaseInclude = repo.releaseInclude.orEmpty()
+							releaseExclude = repo.releaseExclude.orEmpty()
 							errorMsg = null
 							editingId = repo.id
 						}

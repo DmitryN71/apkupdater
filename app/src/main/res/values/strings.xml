@@ -154,6 +154,10 @@
     <string name="invalid_repo_url">Invalid repository URL. Use github.com/user/repo or gitlab.com/user/repo</string>
     <string name="delete">Delete</string>
     <string name="link_installed_app">Link to installed app (optional)</string>
+    <string name="custom_repo_include">Only releases containing (optional)</string>
+    <string name="custom_repo_include_hint">e.g. Beta</string>
+    <string name="custom_repo_exclude">Exclude releases containing (optional)</string>
+    <string name="custom_repo_exclude_hint">e.g. Nightly</string>
     <string name="all_up_to_date">All apps are up to date!</string>
     <string name="install_all">Update All</string>
     <string name="export_config">Export Configuration</string>

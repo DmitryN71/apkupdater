@@ -10,8 +10,62 @@ data class CustomGitRepo(
 	val repo: String = "",
 	val packageName: String = "",
 	val installedPackageName: String = "",
-	val id: String = UUID.randomUUID().toString()
+	val id: String = UUID.randomUUID().toString(),
+	// Nullable because Gson fills fields absent from older persisted prefs/exports with null.
+	val releaseInclude: String? = null,
+	val releaseExclude: String? = null
 )
+
+/** Splits a comma-separated keyword filter into trimmed, non-empty terms. */
+internal fun parseFilterTerms(raw: String?): List<String> =
+	raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+/**
+ * Decides whether a GitHub/GitLab release passes the catalogue [nameFilter] and optional
+ * user-configured [include] / [exclude] text filters.
+ *
+ * - [include] and [exclude] accept plain case-insensitive keywords (comma-separated for multiple)
+ *   and match against both the release title ([releaseName]) and tag ([tagName]).
+ * - An explicit user [include] replaces the catalogue [nameFilter] so the user can override a
+ *   built-in channel rule; [exclude] always applies on top.
+ */
+internal fun matchesReleaseFilter(
+	releaseName: String?,
+	tagName: String,
+	nameFilter: Regex? = null,
+	include: String? = null,
+	exclude: String? = null
+): Boolean {
+	val name = releaseName.orEmpty()
+	val haystack = if (name.isBlank()) tagName else "$name $tagName"
+	val includeTerms = parseFilterTerms(include)
+	val excludeTerms = parseFilterTerms(exclude)
+
+	if (includeTerms.isNotEmpty()) {
+		if (includeTerms.none { haystack.contains(it, ignoreCase = true) }) return false
+	} else if (nameFilter != null) {
+		if (!nameFilter.containsMatchIn(name)) return false
+	}
+
+	if (excludeTerms.any { haystack.contains(it, ignoreCase = true) }) return false
+	return true
+}
+
+/** Compact summary of active include/exclude filters for the Custom Repositories list subtitle. */
+internal fun formatRepoSubtitle(
+	installedPackageName: String?,
+	releaseInclude: String?,
+	releaseExclude: String?
+): String? {
+	val parts = mutableListOf<String>()
+	val pkg = installedPackageName.orEmpty().trim()
+	if (pkg.isNotEmpty()) parts += pkg
+	val inc = parseFilterTerms(releaseInclude)
+	if (inc.isNotEmpty()) parts += "+${inc.joinToString(", ")}"
+	val exc = parseFilterTerms(releaseExclude)
+	if (exc.isNotEmpty()) parts += "-${exc.joinToString(", ")}"
+	return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
 
 fun parseRepoUrl(url: String): CustomGitRepo? {
 	val cleaned = url
