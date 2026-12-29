@@ -95,10 +95,18 @@ class InstallReceiver : BroadcastReceiver(), KoinComponent {
             else -> {
                 val status = intent.extras?.getInt(PackageInstaller.EXTRA_STATUS) ?: -1
                 val rawMessage = intent.extras?.getString(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                val reason = installErrorReason(status, rawMessage)
+                val errorResId = installErrorResId(status, rawMessage)
+                val reason = stringer.get(errorResId)
                 installLog.forgetConfirm(id)
                 notification.cancelConfirmInstallNotification(id)
-                installLog.emitStatus(AppInstallStatus(false, id, reason = reason))
+                installLog.emitStatus(
+                    AppInstallStatus(
+                        success = false,
+                        id = id,
+                        reason = reason,
+                        isSignatureConflict = errorResId == R.string.install_error_signature
+                    )
+                )
                 // Posted from HERE, not from the ViewModel collector that receives the status
                 // above. That collector runs in viewModelScope and is cancelled the moment the
                 // Activity is destroyed — precisely the case a notification exists for. This
@@ -126,11 +134,11 @@ class InstallReceiver : BroadcastReceiver(), KoinComponent {
         }.getOrDefault(pkg)
     }
 
-    private fun installErrorReason(status: Int, rawMessage: String?): String {
+    private fun installErrorResId(status: Int, rawMessage: String?): Int {
         // The raw message carries the most specific INSTALL_FAILED_* code when
         // present, so scan it first, then fall back to the numeric status.
         val fromRaw = rawMessage?.let { installErrorResId(it) }
-        val resId = when {
+        return when {
             fromRaw != null && fromRaw != R.string.install_error_unknown -> fromRaw
             status == PackageInstaller.STATUS_FAILURE_ABORTED -> R.string.install_error_aborted
             status == PackageInstaller.STATUS_FAILURE_BLOCKED -> R.string.install_error_blocked
@@ -140,7 +148,6 @@ class InstallReceiver : BroadcastReceiver(), KoinComponent {
             status == PackageInstaller.STATUS_FAILURE_STORAGE -> R.string.install_error_storage
             else -> R.string.install_error_unknown
         }
-        return stringer.get(resId)
     }
 
 }

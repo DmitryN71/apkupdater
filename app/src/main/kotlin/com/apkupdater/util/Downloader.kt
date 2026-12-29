@@ -245,7 +245,10 @@ class Downloader(
                     // A status that will never fix itself ends the download — unless another
                     // host is left to ask. An alternative host is a guess, so its refusal must
                     // not stop a download the original host was serving perfectly well.
-                    if (e.code !in RETRYABLE_CODES && host == candidates.lastIndex) throw e
+                    if (e.code !in RETRYABLE_CODES && host == candidates.lastIndex) {
+                        Log.e("Downloader", "Download failed with HTTP ${e.code}: $current")
+                        throw e
+                    }
                     lastError = e
                 } catch (t: Throwable) {
                     if (t is kotlinx.coroutines.CancellationException || t is InterruptedException) throw t

@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Warning
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
+import com.apkupdater.data.github.formatRepoSubtitle
 import com.apkupdater.ui.theme.AccentPresets
 import com.apkupdater.ui.theme.parseHexColor
 import com.apkupdater.ui.theme.resolveAccentColor
@@ -313,6 +316,7 @@ fun SourcesSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = 
 		// Held here so the download switch below can follow it: with the source off there is
 		// nothing for it to act on, and going through its warning would change nothing visible.
 		var useApkMirror by remember { mutableStateOf(viewModel.getUseApkMirror()) }
+		var usePlay by remember { mutableStateOf(viewModel.getUsePlay()) }
 		var useRuStore by remember { mutableStateOf(viewModel.getUseRuStore()) }
 		SectionHeader(stringResource(R.string.settings_code_hosting))
 		SettingsGroup {
@@ -405,12 +409,16 @@ fun SourcesSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = 
 			}
 			row("play") {
 				SwitchSetting(
-					{ viewModel.getUsePlay() },
-					{ viewModel.setUsePlay(it) },
-					stringResource(R.string.source_play),
-					R.drawable.ic_play
+					checked = usePlay,
+					onCheckedChange = {
+						viewModel.setUsePlay(it)
+						usePlay = viewModel.getUsePlay()
+					},
+					text = stringResource(R.string.source_play),
+					icon = R.drawable.ic_play
 				)
 			}
+			if (usePlay) row("play_direct") { PlayDirectCheckInSetting(viewModel) }
 			row("rustore") {
 				SwitchSetting(
 					checked = useRuStore,
@@ -1079,6 +1087,9 @@ fun CustomRepos(viewModel: SettingsViewModel) = LazyColumn(Modifier.fillMaxSize(
 		var appQuery by remember { mutableStateOf("") }
 		var selectedPkgName by remember { mutableStateOf("") }
 		var appDropdownExpanded by remember { mutableStateOf(false) }
+		// Optional release title/tag keyword filters (comma-separated, case-insensitive).
+		var releaseInclude by remember { mutableStateOf("") }
+		var releaseExclude by remember { mutableStateOf("") }
 		LaunchedEffect(Unit) { viewModel.loadInstalledApps() }
 		val allApps = viewModel.installedApps.collectAsStateWithLifecycle().value
 
@@ -1135,8 +1146,27 @@ fun CustomRepos(viewModel: SettingsViewModel) = LazyColumn(Modifier.fillMaxSize(
 			}
 		}
 
+		TvTextField(
+			value = releaseInclude,
+			onValueChange = { releaseInclude = it },
+			label = { Text(stringResource(R.string.custom_repo_include)) },
+			placeholder = { Text(stringResource(R.string.custom_repo_include_hint)) },
+			leadingIcon = Icons.Outlined.FilterAlt,
+			modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+		)
+
+		TvTextField(
+			value = releaseExclude,
+			onValueChange = { releaseExclude = it },
+			label = { Text(stringResource(R.string.custom_repo_exclude)) },
+			placeholder = { Text(stringResource(R.string.custom_repo_exclude_hint)) },
+			leadingIcon = Icons.Outlined.Block,
+			modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+		)
+
 		fun clearRepoForm() {
-			repoUrl = ""; errorMsg = null; appQuery = ""; selectedPkgName = ""; editingId = null
+			repoUrl = ""; errorMsg = null; appQuery = ""; selectedPkgName = ""
+			releaseInclude = ""; releaseExclude = ""; editingId = null
 		}
 
 		Row(
@@ -1153,8 +1183,11 @@ fun CustomRepos(viewModel: SettingsViewModel) = LazyColumn(Modifier.fillMaxSize(
 				enabled = repoUrl.isNotBlank(),
 				onClick = {
 					val id = editingId
-					val success = if (id != null) viewModel.updateCustomGitRepo(id, repoUrl, selectedPkgName)
-						else viewModel.addCustomGitRepo(repoUrl, selectedPkgName)
+					val success = if (id != null) {
+						viewModel.updateCustomGitRepo(id, repoUrl, selectedPkgName, releaseInclude, releaseExclude)
+					} else {
+						viewModel.addCustomGitRepo(repoUrl, selectedPkgName, releaseInclude, releaseExclude)
+					}
 					if (success) {
 						clearRepoForm()
 						repos = viewModel.getCustomGitRepos()
@@ -1184,7 +1217,7 @@ fun CustomRepos(viewModel: SettingsViewModel) = LazyColumn(Modifier.fillMaxSize(
 					val deleteFocus = remember { FocusRequester() }
 					SettingsRow(
 						text = "${repo.user}/${repo.repo}",
-						subtitle = repo.installedPackageName.ifEmpty { null },
+						subtitle = formatRepoSubtitle(repo.installedPackageName, repo.releaseInclude, repo.releaseExclude),
 						icon = if (repo.platform == GitProvider.GITHUB) R.drawable.ic_github else R.drawable.ic_gitlab,
 						selected = editingId == repo.id,
 						modifier = Modifier.focusRequester(rowFocus).focusProperties { right = deleteFocus },
@@ -1194,6 +1227,8 @@ fun CustomRepos(viewModel: SettingsViewModel) = LazyColumn(Modifier.fillMaxSize(
 							selectedPkgName = repo.installedPackageName
 							appQuery = allApps.find { it.packageName == repo.installedPackageName }?.name
 								?: repo.installedPackageName
+							releaseInclude = repo.releaseInclude.orEmpty()
+							releaseExclude = repo.releaseExclude.orEmpty()
 							errorMsg = null
 							editingId = repo.id
 						}
@@ -1359,7 +1394,10 @@ private fun ApkMirrorDirectSetting(viewModel: SettingsViewModel) {
 		icon = R.drawable.ic_apkmirror
 	)
 	if (showWarning) {
-		ApkMirrorDirectWarning(
+		RiskWarningDialog(
+			titleRes = R.string.apkmirror_direct_warning_title,
+			bodyRes = R.string.apkmirror_direct_warning,
+			confirmRes = R.string.apkmirror_direct_confirm,
 			onConfirm = {
 				viewModel.setApkMirrorDirect(true)
 				on = true
@@ -1371,7 +1409,44 @@ private fun ApkMirrorDirectSetting(viewModel: SettingsViewModel) {
 }
 
 /**
- * Deliberately long and deliberately plain: the risks are real and land partly on other people.
+ * Fallback Play setting: bypasses Aurora's account dispenser in favor of direct device check-in.
+ * Turning it ON goes through a warning dialog first; turning it OFF takes effect immediately.
+ */
+@Composable
+private fun PlayDirectCheckInSetting(viewModel: SettingsViewModel) {
+	var on by remember { mutableStateOf(viewModel.getPlayDirectCheckIn()) }
+	var showWarning by remember { mutableStateOf(false) }
+	SwitchSetting(
+		checked = on,
+		onCheckedChange = { wanted ->
+			if (wanted) {
+				showWarning = true
+			} else {
+				viewModel.setPlayDirectCheckIn(false)
+				on = false
+			}
+		},
+		text = stringResource(R.string.play_direct_checkin),
+		subtitle = stringResource(R.string.play_direct_checkin_subtitle),
+		icon = R.drawable.ic_play
+	)
+	if (showWarning) {
+		RiskWarningDialog(
+			titleRes = R.string.play_direct_checkin_warning_title,
+			bodyRes = R.string.play_direct_checkin_warning,
+			confirmRes = R.string.play_direct_checkin_confirm,
+			onConfirm = {
+				viewModel.setPlayDirectCheckIn(true)
+				on = true
+				showWarning = false
+			},
+			onDismiss = { showWarning = false }
+		)
+	}
+}
+
+/**
+ * Deliberately plain consent dialog for risky/fallback toggles.
  *
  * On a TV the text is what takes the focus first, framed like any focused row: Down scrolls it,
  * and at its end Down moves to Cancel — never to the confirm button, which is reached only by
@@ -1380,7 +1455,13 @@ private fun ApkMirrorDirectSetting(viewModel: SettingsViewModel) {
  * a 540dp-high TV screen with no way to scroll it.
  */
 @Composable
-private fun ApkMirrorDirectWarning(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+private fun RiskWarningDialog(
+	@StringRes titleRes: Int,
+	@StringRes bodyRes: Int,
+	@StringRes confirmRes: Int,
+	onConfirm: () -> Unit,
+	onDismiss: () -> Unit
+) {
 	val isTv = LocalContext.current.isAndroidTv()
 	val textFocus = remember { FocusRequester() }
 	val cancelFocus = remember { FocusRequester() }
@@ -1394,7 +1475,7 @@ private fun ApkMirrorDirectWarning(onConfirm: () -> Unit, onDismiss: () -> Unit)
 		// The risk sign, in the colour the confirm button wears (build 179). With an icon,
 		// Material centres the title under it.
 		icon = { Icon(Icons.Outlined.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-		title = { Text(stringResource(R.string.apkmirror_direct_warning_title)) },
+		title = { Text(stringResource(titleRes)) },
 		text = {
 			val remote = if (isTv) Modifier
 				.focusRequester(textFocus)
@@ -1423,11 +1504,11 @@ private fun ApkMirrorDirectWarning(onConfirm: () -> Unit, onDismiss: () -> Unit)
 					.verticalScroll(scroll)
 					.padding(if (isTv) 8.dp else 0.dp)
 			) {
-				Text(stringResource(R.string.apkmirror_direct_warning))
+				Text(stringResource(bodyRes))
 			}
 			RequestInitialTvFocus(textFocus)
 		},
-		confirmButton = { DialogButton(R.string.apkmirror_direct_confirm, onConfirm, risky = true) },
+		confirmButton = { DialogButton(confirmRes, onConfirm, risky = true) },
 		dismissButton = { DialogButton(R.string.cancel_cd, onDismiss, Modifier.focusRequester(cancelFocus)) }
 	)
 }

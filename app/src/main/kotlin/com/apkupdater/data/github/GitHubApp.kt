@@ -4,7 +4,10 @@ data class GitHubApp(
     val packageName: String,
     val user: String,
     val repo: String,
-    val extra: Regex? = null
+    val extra: Regex? = null,
+    val releaseNameFilter: Regex? = null,
+    val releaseInclude: String = "",
+    val releaseExclude: String = ""
 )
 
 val GitHubApps = listOf(
@@ -80,6 +83,12 @@ val GitHubApps = listOf(
     GitHubApp("com.minar.birday", "m-i-n-a-r", "birday"),
     GitHubApp("v.blade", "vhaudiquet", "BladePlayer"),
     GitHubApp("org.blokada.origin.alarm", "blokadaorg", "blokada"),
+    // All three Brave channels ship identical APK names in one repo and mark Nightly builds with
+    // prerelease=false as well as true; only the release title ("Release / Beta / Nightly v...")
+    // separates the channels cleanly.
+    GitHubApp("com.brave.browser", "brave", "brave-browser", releaseNameFilter = Regex("^Release\\b", RegexOption.IGNORE_CASE)),
+    GitHubApp("com.brave.browser_beta", "brave", "brave-browser", releaseNameFilter = Regex("^Beta\\b", RegexOption.IGNORE_CASE)),
+    GitHubApp("com.brave.browser_nightly", "brave", "brave-browser", releaseNameFilter = Regex("^Nightly\\b", RegexOption.IGNORE_CASE)),
     GitHubApp("org.breezyweather", "breezy-weather", "breezy-weather", contains("freenet")),
     GitHubApp("org.bromite.bromite", "bromite", "bromite"),
     GitHubApp("org.fossify.calculator", "FossifyOrg", "Calculator"),

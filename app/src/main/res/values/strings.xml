@@ -146,7 +146,7 @@
     <string name="no_direct_download">No direct APK in this release — opening its page</string>
     <string name="play_no_files">Google Play returned no download link for this app. This is usually a temporary limit — try again in a while.</string>
     <string name="play_not_supported">Google Play has no version of this app for this device.</string>
-    <string name="play_not_purchased">This is a paid app. APKUpdater signs in to Google Play anonymously, so it cannot download purchases.</string>
+    <string name="play_not_purchased">Google Play refused delivery (paid app, or unavailable for the current region/session). Try switching session or VPN.</string>
     <string name="play_app_removed">This app is no longer available on Google Play.</string>
     <string name="settings_custom_repos">Custom Repositories</string>
     <string name="custom_repo_hint">github.com/user/repo</string>
@@ -154,6 +154,10 @@
     <string name="invalid_repo_url">Invalid repository URL. Use github.com/user/repo or gitlab.com/user/repo</string>
     <string name="delete">Delete</string>
     <string name="link_installed_app">Link to installed app (optional)</string>
+    <string name="custom_repo_include">Only releases containing (optional)</string>
+    <string name="custom_repo_include_hint">e.g. Beta</string>
+    <string name="custom_repo_exclude">Exclude releases containing (optional)</string>
+    <string name="custom_repo_exclude_hint">e.g. Nightly</string>
     <string name="all_up_to_date">All apps are up to date!</string>
     <string name="install_all">Update All</string>
     <string name="export_config">Export Configuration</string>
@@ -215,14 +219,23 @@
     <string name="check_only">Check only</string>
     <string name="check_on_launch">Check on Launch</string>
     <string name="check_prompt">Press to check for updates</string>
+    <string name="check_pull_prompt">Pull down to check</string>
+    <string name="check_release_prompt">Release to check</string>
     <string name="check_prompt_hint">or check just one source:</string>
     <string name="check_all_prompt">Press to check every source</string>
     <string name="source_no_updates">%1$s: no updates</string>
     <string name="play_switch_account">New Google Play session</string>
     <string name="play_switching_account">Creating a new Google Play session…</string>
     <string name="play_account_switched">New Google Play session ready. You can check or install again.</string>
+    <string name="play_account_switched_fallback">Aurora dispenser unavailable (%1$s) – switched to direct Google Play check-in.</string>
     <string name="play_account_switch_failed">Could not create a new Google Play session: %1$s</string>
-    <string name="play_account_switch_too_soon">Once a minute at most — try again shortly.</string>
+    <string name="play_account_switch_empty">Google Play accepted the session, but returned no app details. Try again later or switch VPN.</string>
+    <string name="play_account_switch_too_soon">Once a minute at most – try again shortly.</string>
+    <string name="play_direct_checkin">Direct check-in without dispenser</string>
+    <string name="play_direct_checkin_subtitle">Fallback mode. By default APKUpdater uses Aurora\'s dispenser and switches here automatically if it fails – turn on manually only if the dispenser is unreachable.</string>
+    <string name="play_direct_checkin_warning_title">Direct check-in without dispenser</string>
+    <string name="play_direct_checkin_warning">By default, APKUpdater signs in to Google Play through Aurora\'s anonymous account dispenser, and automatically falls back to direct check-in whenever the dispenser is down.\n\nIf you force direct check-in manually:\n\n• Fewer updates will be found – Google Play serves many staged rollouts and regional builds only to signed-in accounts.\n\n• From some regions without a VPN (including Russia), Google Play may refuse downloads even for free apps.\n\nLeave this off unless the dispenser is persistently failing for you.</string>
+    <string name="play_direct_checkin_confirm">Turn on anyway</string>
     <string name="rustore_switch_device">Draw a new RuStore device</string>
     <string name="rustore_device_switched">New RuStore device. Check for updates again.</string>
     <string name="source_appgallery">Huawei AppGallery</string>
@@ -243,7 +256,7 @@
     <string name="apkmirror_open_browser">Open in browser</string>
     <string name="apkmirror_webview_unavailable">Android System WebView could not be started on this device. Tap Update again to open the page in your browser.</string>
     <string name="sources_not_checked">Could not check: %1$s</string>
-    <string name="rustore_device_pool">Check as 16 devices: catches staged rollouts sooner</string>
+    <string name="rustore_device_pool">Check as 10 devices: catches staged rollouts sooner</string>
     <string name="repos_export">Export the list</string>
     <string name="repos_import">Import a list (adds missing ones)</string>
     <string name="repos_exported">Repositories saved: %1$d</string>
@@ -335,4 +348,6 @@
     <string name="repos_sort_name">Repository name (A–Z)</string>
     <string name="repos_sort_owner">Owner / repository (A–Z)</string>
     <string name="repos_sort_added">Order added</string>
+    <string name="app_info_cd">App info</string>
+    <string name="uninstall_cd">Uninstall</string>
 </resources>

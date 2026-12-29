@@ -2,9 +2,11 @@ package com.apkupdater.ui.screen
 
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -47,7 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +66,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -84,6 +87,7 @@ import com.apkupdater.ui.component.TvIconButton
 import com.apkupdater.ui.component.tvFocusFrame
 import com.apkupdater.ui.theme.Design
 import com.apkupdater.ui.theme.statusBarColor
+import com.apkupdater.util.isAndroidTv
 import com.apkupdater.viewmodel.SearchViewModel
 import com.apkupdater.viewmodel.UpdatesViewModel
 import java.text.DateFormat
@@ -301,26 +305,36 @@ fun StartScreen(
 	onOpenUpdates: () -> Unit
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
 	val editing = viewModel.editingOrder.collectAsStateWithLifecycle().value && sources.size > 1
+	val isTv = LocalContext.current.isAndroidTv()
+	val pullEnabled = !editing && !isTv
 	val columns = ((maxWidth - Design.ScreenPadding * 2) / (Design.TileMinWidth + Design.Gap))
 		.toInt()
 		.coerceIn(2, 5)
 	val screenHeight = maxHeight
 	val pullState = rememberPullToRefreshState()
-	val rawPull = if (editing) 0f else pullState.distanceFraction.coerceIn(0f, 1.4f)
+	val rawPull = if (!pullEnabled) 0f else pullState.distanceFraction.coerceIn(0f, 1.35f)
+	val isPulling = rawPull > 0.04f
+	val isReadyToRelease = rawPull >= 1f
 	val smoothPull by animateFloatAsState(
 		targetValue = rawPull,
 		animationSpec = spring(
 			dampingRatio = Spring.DampingRatioMediumBouncy,
-			stiffness = Spring.StiffnessMediumLow
+			stiffness = Spring.StiffnessMedium
 		),
 		label = "homePullElastic"
 	)
+	val promptColor by animateColorAsState(
+		targetValue = if (isReadyToRelease) MaterialTheme.colorScheme.primary
+			else MaterialTheme.colorScheme.onSurface,
+		animationSpec = tween(durationMillis = 150),
+		label = "homePullPromptColor"
+	)
 	val haptic = LocalHapticFeedback.current
 	var crossedThreshold by remember { mutableStateOf(false) }
-	LaunchedEffect(rawPull >= 1f) {
-		if (rawPull >= 1f && !crossedThreshold) {
+	LaunchedEffect(isReadyToRelease, rawPull < 0.85f) {
+		if (isReadyToRelease && !crossedThreshold) {
 			crossedThreshold = true
-			haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+			haptic.performHapticFeedback(HapticFeedbackType.LongPress)
 		} else if (rawPull < 0.85f) {
 			crossedThreshold = false
 		}
@@ -344,11 +358,12 @@ fun StartScreen(
 				if (editing) {
 					SourceOrderEditor(viewModel, sources)
 				} else {
-					val baseShiftPx = with(density) { (smoothPull * 26f).dp.toPx() }
+					val baseShiftPx = with(density) { (smoothPull * 28f).dp.toPx() }
 					BigCheckButton(
 						contentDescription = stringResource(R.string.refresh_updates),
 						onCheck = onCheck,
-						pullProgress = smoothPull,
+						pullProgress = rawPull,
+						pullReady = isReadyToRelease,
 						modifier = Modifier.graphicsLayer { translationY = baseShiftPx }
 					)
 					Spacer(Modifier.height(20.dp))
@@ -357,8 +372,13 @@ fun StartScreen(
 						modifier = Modifier.graphicsLayer { translationY = baseShiftPx * 1.15f }
 					) {
 						Text(
-							stringResource(R.string.check_prompt),
+							when {
+								isReadyToRelease -> stringResource(R.string.check_release_prompt)
+								isPulling -> stringResource(R.string.check_pull_prompt)
+								else -> stringResource(R.string.check_prompt)
+							},
 							style = MaterialTheme.typography.titleMedium,
+							color = promptColor,
 							textAlign = TextAlign.Center
 						)
 						LastCheckLine(viewModel, onOpenUpdates)
@@ -434,18 +454,18 @@ fun StartScreen(
 		}
 	}
 
-	if (editing) {
+	Box(
+		Modifier
+			.fillMaxSize()
+			.pullToRefresh(
+				isRefreshing = false,
+				state = pullState,
+				enabled = pullEnabled,
+				threshold = 120.dp,
+				onRefresh = onCheck
+			)
+	) {
 		content()
-	} else {
-		PullToRefreshBox(
-			isRefreshing = false,
-			onRefresh = onCheck,
-			state = pullState,
-			indicator = {},
-			modifier = Modifier.fillMaxSize()
-		) {
-			content()
-		}
 	}
 }
 

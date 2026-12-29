@@ -41,6 +41,7 @@ import com.apkupdater.util.launchWithMutex
 import com.apkupdater.util.recordInstall
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -506,7 +507,8 @@ class UpdatesViewModel(
 			}
 			// Download in parallel (no mutex) — rootInstall() deletes the file itself
 			val file = runCatching { downloader.downloadFile(link.link, update.id) }.getOrElse {
-				snackInstallFailure(update.name, it, update.id)
+				Log.e("UpdatesViewModel", "Error downloading ${update.packageName} for root install.", it)
+				snackInstallFailure(update.name, it, update.id, update.packageName)
 				cancelInstall(update.id)
 				return@launch
 			}
@@ -544,12 +546,13 @@ class UpdatesViewModel(
 						finishInstall(update.id)
 					} else {
 						file.delete()
-						reportFailure(update.name, error, update.id)
+						reportFailure(update.name, error, update.id, update.packageName)
 						cancelInstall(update.id)
 					}
 				}.getOrElse {
 					file.delete()
-					snackInstallFailure(update.name, it, update.id)
+					Log.e("UpdatesViewModel", "Error installing ${update.packageName} with root.", it)
+					snackInstallFailure(update.name, it, update.id, update.packageName)
 					cancelInstall(update.id)
 				}
 			}
@@ -582,9 +585,7 @@ class UpdatesViewModel(
 				is com.apkupdater.data.ui.Link.Play -> {
 					val pairs = downloadPlayFiles(update.id, link)
 					if (pairs.isEmpty()) {
-						snackBar.snackBar(viewModelScope, TextSnack(
-							stringer.get(R.string.play_no_files),
-							type = com.apkupdater.data.snack.SnackType.ERROR))
+						reportFailure(update.name, stringer.get(R.string.play_no_files), update.id, update.packageName)
 						cancelInstall(update.id)
 						return@launch
 					}
@@ -597,11 +598,12 @@ class UpdatesViewModel(
 				}
 			}
 		}.getOrElse {
+			Log.e("UpdatesViewModel", "Error downloading ${update.packageName} for Shizuku install.", it)
 			// Clear the bar too, not just the button. Without this the card kept the
 			// percentage it died at, so restarting the download flashed the old figure
 			// for an instant before jumping back to 0 — it read like a failed resume.
 			installLog.emitProgress(AppInstallProgress(update.id, 0L))
-			snackInstallFailure(update.name, it, update.id)
+			snackInstallFailure(update.name, it, update.id, update.packageName)
 			cancelInstall(update.id)
 			return@launch
 		}
@@ -644,14 +646,15 @@ class UpdatesViewModel(
 					finishInstall(update.id)
 				} else {
 					files.forEach { it.delete() }
-					reportFailure(update.name, error, update.id)
+					reportFailure(update.name, error, update.id, update.packageName)
 					installLog.emitProgress(AppInstallProgress(update.id, 0L))
 					cancelInstall(update.id)
 				}
 			}.getOrElse {
 				files.forEach { it.delete() }
+				Log.e("UpdatesViewModel", "Error installing ${update.packageName} with Shizuku.", it)
 				// Was silent: every sibling branch in this function reports, this one did not.
-				snackInstallFailure(update.name, it, update.id)
+				snackInstallFailure(update.name, it, update.id, update.packageName)
 				cancelInstall(update.id)
 			}
 		}
@@ -853,10 +856,24 @@ class UpdatesViewModel(
 	 * only way to be offered a version this device is not in line for yet. Cheap enough to need
 	 * no limit; it costs one handshake on the next check.
 	 */
-	fun switchRuStoreDevice() = viewModelScope.launch(Dispatchers.IO) {
-		ruStoreSession.newDevice()
-		Log.i("UpdatesViewModel", "RuStore device re-rolled at the user's request.")
-		snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.rustore_device_switched)))
+	private var ruStoreWarmUpJob: Job? = null
+
+	fun switchRuStoreDevice() {
+		ruStoreWarmUpJob?.cancel()
+		ruStoreWarmUpJob = viewModelScope.launch(Dispatchers.IO) {
+			ruStoreSession.newDevice()
+			Log.i("UpdatesViewModel", "RuStore device re-rolled at the user's request.")
+			snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.rustore_device_switched)))
+			// Pre-warm the new device pool immediately so the next RuStore check does not wait
+			// for handshakes. Shares per-slot locks with current(), so starting a check early
+			// joins the in-flight handshakes without issuing duplicate nonce calls.
+			val slots = RuStoreSession.poolSize(prefs)
+			coroutineScope {
+				(0 until slots).forEach { slot ->
+					launch { ruStoreSession.warmSlot(slot) }
+				}
+			}
+		}
 	}
 
 	/**
@@ -952,6 +969,10 @@ class UpdatesViewModel(
 			val message = try {
 				when (val result = playRepository.switchAccount()) {
 					PlayAccountSwitch.Done -> stringer.get(R.string.play_account_switched)
+					is PlayAccountSwitch.DoneFallback ->
+						stringer.get(R.string.play_account_switched_fallback, result.reason)
+					PlayAccountSwitch.TooSoon -> stringer.get(R.string.play_account_switch_too_soon)
+					PlayAccountSwitch.EmptyResponse -> stringer.get(R.string.play_account_switch_empty)
 					is PlayAccountSwitch.Failed ->
 						stringer.get(R.string.play_account_switch_failed, result.reason)
 				}

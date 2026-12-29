@@ -2,6 +2,7 @@ package com.apkupdater.util
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -256,9 +257,19 @@ fun compareVersionNames(a: String, b: String): Int {
 	return sa.compareTo(sb)
 }
 
-/** One number of eight digits or more and nothing else: `2026072802`, `20261026`. */
-private fun isBuildStamp(version: Version) =
-	version.subversionNumbers.size == 1 && version.subversionNumbers[0] >= 10_000_000
+/**
+ * Non-semver date/build stamp that `Version` reads as a single huge major number:
+ * - 8+ digit build stamps: `2026072802`, `20261026` (Apktool M)
+ * - Hyphenated year-month tags: `2026-12-update`, `2026-11`, `2026-12-28` (Dropls)
+ */
+private fun isBuildStamp(version: Version): Boolean {
+	if (version.subversionNumbers.size != 1) return false
+	val major = version.subversionNumbers[0]
+	if (major >= 10_000_000) return true
+	return major in 2000..2099 && YEAR_MONTH_SUFFIX.matches(version.suffix.orEmpty())
+}
+
+private val YEAR_MONTH_SUFFIX = Regex("-(0?[1-9]|1[0-2])($|[-_].*)")
 
 /** Two parts or more, the first of them small: `2.4.0`, `1.13`, not `2026.10.26`. */
 private fun isDotted(version: Version) =
@@ -334,3 +345,45 @@ fun Context.openAppInfo(packageName: String) = runCatching {
 		).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 	)
 }.onFailure { Log.w("Extensions", "No App info screen for $packageName", it) }
+
+/**
+ * Pure check for whether [packageName] can safely be offered an Uninstall action.
+ * Excludes self, missing packages ([flags] == null), and non-updated system ROM packages
+ * (which Android's uninstall dialog cannot remove; updated system apps can still uninstall
+ * their updates back to factory).
+ */
+internal fun isPackageUninstallable(
+	packageName: String,
+	ownPackageName: String,
+	flags: Int?
+): Boolean {
+	if (packageName.isBlank() || packageName == ownPackageName || flags == null) return false
+	val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
+	val isUpdatedSystem = (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+	return !isSystem || isUpdatedSystem
+}
+
+/** ApplicationInfo flags for [packageName], or null if the package is not installed. */
+fun Context.packageApplicationFlags(packageName: String): Int? = runCatching {
+	packageManager.getApplicationInfo(packageName, 0).flags
+}.getOrNull()
+
+/** Whether [packageName] is currently installed and can be sent to Android's uninstall dialog. */
+fun Context.canUninstallPackage(packageName: String): Boolean =
+	isPackageUninstallable(packageName, this.packageName, packageApplicationFlags(packageName))
+
+/**
+ * Opens Android's native uninstall confirmation dialog for [packageName] (ACTION_DELETE).
+ * Always asks the user through the system UI — never silently removes app data.
+ */
+fun Context.uninstallApp(packageName: String): Boolean = runCatching {
+	startActivity(
+		Intent(
+			Intent.ACTION_DELETE,
+			Uri.fromParts("package", packageName, null)
+		).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+	)
+	true
+}.onFailure {
+	Log.w("Extensions", "Could not launch uninstall dialog for $packageName", it)
+}.getOrDefault(false)

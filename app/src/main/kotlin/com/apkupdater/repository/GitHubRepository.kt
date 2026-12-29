@@ -10,6 +10,7 @@ import com.apkupdater.data.snack.TextSnack
 import com.apkupdater.data.github.GitHubRelease
 import com.apkupdater.data.github.GitHubReleaseAsset
 import com.apkupdater.data.github.GitProvider
+import com.apkupdater.data.github.matchesReleaseFilter
 import com.apkupdater.data.ui.AppInstalled
 import com.apkupdater.data.ui.AppUpdate
 import com.apkupdater.data.ui.GitHubSource
@@ -67,15 +68,30 @@ class GitHubRepository(
                     .filter { it.user.equals(repo.user, true) && it.repo.equals(repo.repo, true) }
                     .let { same -> same.find { it.packageName == repo.installedPackageName } ?: same.singleOrNull() }
                 GitHubApp(
-                    repo.installedPackageName.ifEmpty { known?.packageName ?: repo.packageName },
-                    repo.user,
-                    repo.repo,
-                    known?.extra
+                    packageName = repo.installedPackageName.ifEmpty { known?.packageName ?: repo.packageName },
+                    user = repo.user,
+                    repo = repo.repo,
+                    extra = known?.extra,
+                    releaseNameFilter = known?.releaseNameFilter,
+                    releaseInclude = repo.releaseInclude.orEmpty(),
+                    releaseExclude = repo.releaseExclude.orEmpty()
                 )
             }
-        // Custom repos override hardcoded entries with same user/repo to prevent duplicates
-        val customKeys = custom.map { "${it.user}/${it.repo}".lowercase() }.toSet()
-        val filtered = GitHubApps.filter { "${it.user}/${it.repo}".lowercase() !in customKeys }
+        // Linked custom repos override only their specific (user, repo, packageName) so a custom
+        // entry for one channel of a multi-app repo (e.g. Brave Beta) does not hide other channels
+        // (e.g. Brave Stable). Unlinked custom repos override the whole (user, repo).
+        val unlinkedRepoKeys = custom
+            .filter { it.packageName.contains("/") }
+            .map { "${it.user}/${it.repo}".lowercase() }
+            .toSet()
+        val linkedKeys = custom
+            .filter { !it.packageName.contains("/") }
+            .map { "${it.user}/${it.repo}/${it.packageName}".lowercase() }
+            .toSet()
+        val filtered = GitHubApps.filter {
+            val repoKey = "${it.user}/${it.repo}".lowercase()
+            repoKey !in unlinkedRepoKeys && "$repoKey/${it.packageName.lowercase()}" !in linkedKeys
+        }
         return filtered + custom
     }
 
@@ -89,7 +105,10 @@ class GitHubRepository(
             if (app.packageName != BuildConfig.APPLICATION_ID) {
                 val installedApp = apps.find { it.packageName == app.packageName }
                 if (installedApp != null) {
-                    checks.add(checkApp(apps, app.user, app.repo, app.packageName, installedApp.version, app.extra, tally))
+                    checks.add(checkApp(
+                        apps, app.user, app.repo, app.packageName, installedApp.version,
+                        app.extra, app.releaseNameFilter, app.releaseInclude, app.releaseExclude, tally
+                    ))
                 } else if (app.packageName.contains("/")) {
                     // Custom repo — try fuzzy name match against installed apps
                     // The substring tests need a name of some length: every string contains "",
@@ -107,7 +126,19 @@ class GitHubRepository(
                         )
                     }
                     if (fuzzyMatch != null) {
-                        checks.add(checkApp(apps, app.user, app.repo, fuzzyMatch.packageName, fuzzyMatch.version, null, tally))
+                        val known = GitHubApps.find {
+                            it.user.equals(app.user, true) &&
+                                it.repo.equals(app.repo, true) &&
+                                it.packageName == fuzzyMatch.packageName
+                        }
+                        checks.add(checkApp(
+                            apps, app.user, app.repo, fuzzyMatch.packageName, fuzzyMatch.version,
+                            app.extra ?: known?.extra,
+                            app.releaseNameFilter ?: known?.releaseNameFilter,
+                            app.releaseInclude,
+                            app.releaseExclude,
+                            tally
+                        ))
                     }
                     // If no match found, skip — user needs to link the repo to an installed app in Settings
                 }
@@ -138,7 +169,10 @@ class GitHubRepository(
 
         allApps.forEach { app ->
             if (app.repo.contains(text, true) || app.user.contains(text, true) || app.packageName.contains(text, true)) {
-                checks.add(checkApp(null, app.user, app.repo, app.packageName, "?", app.extra, tally))
+                checks.add(checkApp(
+                    null, app.user, app.repo, app.packageName, "?",
+                    app.extra, app.releaseNameFilter, app.releaseInclude, app.releaseExclude, tally
+                ))
             }
         }
 
@@ -170,7 +204,10 @@ class GitHubRepository(
         errorWarned.set(false)
         val tally = FailureTally()
         val known = loadAllApps().find { it.user.equals(user, true) && it.repo.equals(repo, true) }
-        checkApp(null, user, repo, known?.packageName ?: "$user/$repo", "?", known?.extra, tally)
+        checkApp(
+            null, user, repo, known?.packageName ?: "$user/$repo", "?",
+            known?.extra, known?.releaseNameFilter, known?.releaseInclude.orEmpty(), known?.releaseExclude.orEmpty(), tally
+        )
             .collect { found ->
                 tally.throwIfAllFailed(1, "GitHub")
                 emit(Result.success(found))
@@ -233,9 +270,14 @@ class GitHubRepository(
         packageName: String,
         currentVersion: String,
         extra: Regex?,
+        releaseNameFilter: Regex? = null,
+        releaseInclude: String = "",
+        releaseExclude: String = "",
         tally: FailureTally? = null
     ) = flow {
-        val releases = releaseCandidates(user, repo, packageName, extra)
+        val releases = releaseCandidates(
+            user, repo, packageName, extra, releaseNameFilter, releaseInclude, releaseExclude
+        )
         // The HIGHEST version among the candidates, never the first one GitHub happened to
         // return. The list endpoint is ordered by created_at, and GitHub's own documentation
         // says that is "the date of the commit used for the release, and not the date when the
@@ -323,10 +365,18 @@ class GitHubRepository(
         user: String,
         repo: String,
         packageName: String,
-        extra: Regex?
+        extra: Regex?,
+        releaseNameFilter: Regex? = null,
+        releaseInclude: String = "",
+        releaseExclude: String = ""
     ): List<GitHubRelease> {
         val latest = latestRelease(user, repo)
-        if (prefs.ignorePreRelease.get() && latest != null && hasApkFor(latest.assets, extra)) {
+        if (
+            prefs.ignorePreRelease.get() &&
+            latest != null &&
+            matchesReleaseFilter(latest.name, latest.tag_name, releaseNameFilter, releaseInclude, releaseExclude) &&
+            hasApkFor(latest.assets, extra)
+        ) {
             return listOf(latest)
         }
 
@@ -342,6 +392,7 @@ class GitHubRepository(
         return (service.getReleases(user, repo) + listOfNotNull(latest))
             .distinctBy { it.tag_name }
             .filter { filterPreRelease(it) }
+            .filter { matchesReleaseFilter(it.name, it.tag_name, releaseNameFilter, releaseInclude, releaseExclude) }
             .filter { hasApkFor(it.assets, extra) }
     }
 
