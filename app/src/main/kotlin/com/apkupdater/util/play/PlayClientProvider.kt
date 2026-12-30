@@ -2,6 +2,7 @@ package com.apkupdater.util.play
 
 import android.content.Context
 import android.os.Build
+import android.os.Looper
 import android.util.Log
 import com.apkupdater.prefs.Prefs
 import com.apkupdater.util.AppJournal
@@ -122,16 +123,34 @@ class PlayClientProvider(
         cachedDispensed = null
         prefs.playAuthJson.put("")
         sessions.invalidateAnonymous()
-        connectionPool.evictAll()
+        evictConnectionsSafely()
     }
 
     /** Called when the user toggles the manual direct check-in setting in Settings -> Sources. */
     fun onModeChanged() {
         dispenserBackoffUntilMs = 0L
         sessions.invalidateAnonymous()
-        connectionPool.evictAll()
         activeMode =
             if (prefs.playDirectCheckIn.get()) PlaySessionMode.DIRECT else PlaySessionMode.DISPENSER
+        // Never close TLS sockets on the UI thread: Conscrypt writes a close_notify record inside
+        // Socket.close(), triggering NetworkOnMainThreadException whenever an idle keep-alive
+        // Play connection is sitting in the pool.
+        evictConnectionsAsync()
+    }
+
+    private fun evictConnectionsSafely() {
+        val onMain = runCatching { Looper.myLooper() == Looper.getMainLooper() }.getOrDefault(false)
+        if (onMain) {
+            evictConnectionsAsync()
+        } else {
+            runCatching { connectionPool.evictAll() }
+        }
+    }
+
+    private fun evictConnectionsAsync() {
+        okHttpClient.dispatcher.executorService.execute {
+            runCatching { connectionPool.evictAll() }
+        }
     }
 
     /**
@@ -145,7 +164,9 @@ class PlayClientProvider(
             prefs.playAuthJson.put("")
             dispenserBackoffUntilMs = 0L
             sessions.invalidateAnonymous()
-            connectionPool.evictAll()
+            withContext(Dispatchers.IO) {
+                runCatching { connectionPool.evictAll() }
+            }
             val locale = PlayLocales.preferredLocale(context)
             try {
                 val minted = mintDispensedSessionLocked(locale)
